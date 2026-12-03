@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenXPA125B</title>
+<style>
+:root{--bg:#14171c;--card:#1e232b;--line:#2c333d;--text:#e6e9ee;--dim:#8b95a3;--acc:#3d8bfd;--ok:#2fb36d;--warn:#e9a23b;--bad:#e5484d;--tx:#e5484d}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:16px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:600}
+nav{display:flex;gap:4px;margin-left:auto}
+nav button{background:none;border:0;color:var(--dim);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+nav button.on{background:var(--line);color:var(--text)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--bad);display:inline-block}
+.dot.ok{background:var(--ok)}
+main{padding:16px;max-width:1300px;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h2{font-size:16px;margin:0;display:flex;align-items:center;gap:8px}
+.badge{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--line);color:var(--dim);font-weight:500}
+.badge.ok{background:#173d2a;color:#6fe3a5}.badge.bad{background:#47191b;color:#ff9a9d}.badge.tx{background:var(--tx);color:#fff}.badge.warn{background:#4a3513;color:#ffc773}
+.big{display:flex;align-items:baseline;gap:6px;margin:12px 0 4px}
+.big b{font-size:40px;font-weight:600;font-variant-numeric:tabular-nums}
+.bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),var(--warn) 85%,var(--bad));transition:width .15s}
+.meters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
+.meters div{background:var(--bg);border-radius:6px;padding:6px 8px}
+.meters span{display:block;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
+.meters b{font-variant-numeric:tabular-nums;font-weight:600}
+.meters .hi{color:var(--warn)}
+.alert{border-radius:6px;padding:6px 10px;margin:8px 0;font-size:14px;display:none}
+.alert.bad{background:#47191b;color:#ffb3b5}.alert.warn{background:#4a3513;color:#ffd699}
+.ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.ctl label{font-size:11px;color:var(--dim);text-transform:uppercase;display:block;margin-bottom:3px}
+button.t,select,input{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
+button.t{cursor:pointer}
+button.t.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button.t:disabled,select:disabled,input:disabled{opacity:.45;cursor:default}
+.row2{display:flex;gap:8px;margin-top:10px}
+.row2>*{flex:1}
+.txbtn{font-weight:600;padding:12px;user-select:none;-webkit-user-select:none;touch-action:none}
+.txbtn.on{background:var(--tx)!important;border-color:var(--tx)!important;color:#fff}
+.small{font-size:12px;color:var(--dim);margin-top:8px}
+.offline .live{opacity:.35}
+section{display:none}section.on{display:block}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 16px;background:var(--card)}
+legend{padding:0 6px;color:var(--dim)}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 14px}
+.form label{font-size:12px;color:var(--dim);display:block}
+.form label.cb{display:flex;align-items:center;gap:8px;color:var(--text);font-size:14px;padding-top:18px}
+.form label.cb input{width:auto}
+.btn{background:var(--acc);border:0;color:#fff;border-radius:6px;padding:8px 16px;font:inherit;cursor:pointer}
+.btn.sec{background:var(--line)}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;height:320px;overflow:auto;margin:10px 0 0;font-size:13px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#333b47;padding:8px 16px;border-radius:8px;display:none;z-index:9}
+#toast.bad{background:var(--bad)}
+progress{width:100%}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="conn" title="connection"></span>
+  <h1 id="title">OpenXPA125B</h1>
+  <nav>
+    <button data-tab="amps" class="on">Amplifiers</button>
+    <button data-tab="cat">CAT console</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="system">System</button>
+  </nav>
+</header>
+<main>
+<section id="amps" class="on"><div class="grid" id="ampGrid"><div class="card">Connecting…</div></div></section>
+
+<section id="cat">
+  <div class="card">
+    <div class="row2" style="margin:0">
+      <select id="catAmp" style="flex:0 0 120px"></select>
+      <input id="catCmd" placeholder="e.g. MT;  RA;  RL;  TR;" autocomplete="off">
+      <button class="btn" id="catSend" style="flex:0 0 90px">Send</button>
+    </div>
+    <pre id="catLog"></pre>
+    <div class="small">Raw commands as in the CAT protocol. Keying (TX1/TX0) is only possible with the TX button.</div>
+  </div>
+</section>
+
+<section id="settings">
+  <form id="cfgForm"></form>
+  <div class="row2" style="max-width:420px">
+    <button class="btn" id="cfgSave">Save</button>
+    <button class="btn sec" id="cfgReload">Reload</button>
+  </div>
+  <div class="small">Password fields stay unchanged when left empty. Network changes take effect after a reboot.</div>
+</section>
+
+<section id="system">
+  <fieldset><legend>Status</legend><div class="form" id="sysInfo"></div></fieldset>
+  <fieldset><legend>Firmware update</legend>
+    <input type="file" id="fwFile" accept=".bin">
+    <div class="row2" style="max-width:420px"><button class="btn" id="fwGo">Upload and install</button></div>
+    <progress id="fwProg" value="0" max="100" style="display:none;margin-top:10px"></progress>
+    <div class="small">Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. The bridge reboots afterwards, settings are kept.</div>
+  </fieldset>
+  <button class="btn sec" id="reboot">Reboot bridge</button>
+</section>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+const BANDS=["160m","80m","60m","40m","30m","20m","17m","15m","12m","10m","6m"];
+let ws=null, info={}, amps={}, reqId=0, pending={}, txTimers={};
+
+function toast(msg,bad){const t=$("#toast");t.textContent=msg;t.className=bad?"bad":"";t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",bad?5000:2500)}
+const fmt=(v,d=1)=>v===null||v===undefined?"–":Number(v).toFixed(d);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ---- tabs
+$$("nav button").forEach(b=>b.onclick=()=>{
+  $$("nav button").forEach(x=>x.classList.toggle("on",x===b));
+  $$("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.tab));
+  if(b.dataset.tab==="settings")loadConfig();
+  if(b.dataset.tab==="system")loadInfo();
+});
+
+// ---- websocket
+async function connect(){
+  let token="";
+  try{token=(await (await fetch("/api/wstoken",{cache:"no-store"})).json()).token}
+  catch(e){$("#ampGrid").innerHTML='<div class="card">Cannot reach the bridge, retrying…</div>';setTimeout(connect,3000);return}
+  ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?token="+encodeURIComponent(token));
+  ws.onopen=()=>$("#conn").classList.add("ok");
+  ws.onclose=()=>{$("#conn").classList.remove("ok");Object.keys(txTimers).forEach(stopTx);setTimeout(connect,2000)};
+  ws.onmessage=e=>{
+    let m;try{m=JSON.parse(e.data)}catch(_){return}
+    if(m.type==="info"){info=m;$("#title").textContent="OpenXPA125B · "+m.hostname;buildCards()}
+    else if(m.type==="state"){amps[m.amp]=m.state;renderAmp(m.amp)}
+    else if(m.type==="result"){const cb=pending[m.id];delete pending[m.id];if(cb)cb(m);else if(m.error)toast(m.error,true)}
+  };
+}
+function send(obj,cb){
+  if(!ws||ws.readyState!==1){toast("not connected",true);return}
+  obj.id=++reqId;pending[obj.id]=cb||(r=>{
+    if(r.error)toast(r.error,true);
+    else if(r.ok===false){const f=(r.results||[]).find(x=>x.status!=="ok");toast(f?`${f.cmd} ${f.error||f.status}`:"failed",true)}
+  });
+  ws.send(JSON.stringify(obj));
+}
+const setAmp=(n,set)=>send({amp:n,set});
+
+// ---- amp cards
+function buildCards(){
+  const g=$("#ampGrid");g.innerHTML="";
+  const sel=$("#catAmp");sel.innerHTML="";
+  for(let n=1;n<=info.amps;n++){
+    sel.insertAdjacentHTML("beforeend",`<option value="${n}">Amp ${n}</option>`);
+    g.insertAdjacentHTML("beforeend",`
+<div class="card offline" id="amp${n}">
+  <h2><span class="nm">Amp ${n}</span><span class="badge st">offline</span><span class="badge ptt" style="display:none">TX</span><span class="badge pe" style="display:none">PA in line</span></h2>
+  <div class="live">
+  <div class="alert bad trip"></div><div class="alert warn wrn"></div>
+  <div class="big"><b class="po">–</b><span>W out</span></div>
+  <div class="bar"><i class="pob"></i></div>
+  <div class="meters">
+    <div><span>In</span><b class="pi">–</b> W</div>
+    <div><span>SWR out</span><b class="so">–</b></div>
+    <div><span>SWR in</span><b class="si">–</b></div>
+    <div><span>Temp</span><b class="tp">–</b> °C</div>
+    <div><span>Supply</span><b class="vo">–</b> V</div>
+    <div><span>Current</span><b class="cu">–</b> A</div>
+    <div><span>ALC</span><b class="al">–</b></div>
+    <div><span>Band</span><b class="bd">–</b></div>
+  </div>
+  <div class="ctl">
+    <div><label>PA</label><button class="t pa">PA</button></div>
+    <div><label>ATU</label><button class="t atu">ATU</button></div>
+    <div><label>Mode</label><button class="t bm">–</button></div>
+    <div><label>Band</label><select class="bsel">${BANDS.map((b,i)=>`<option value="${i}">${b}</option>`).join("")}</select></div>
+  </div>
+  <div class="row2">
+    <button class="t tune">Tune</button>
+    <button class="t txbtn" style="display:none">Hold to transmit</button>
+  </div>
+  <div class="small"><span class="tr"></span> <span class="idv"></span></div>
+  <div class="row2" style="justify-content:flex-end">
+    <div style="flex:0 0 150px"><label class="small" style="margin:0">CAT TX timeout (s)</label><input type="number" min="1" max="600" class="to"></div>
+    <button class="t off" style="flex:0 0 110px;align-self:end">Power off</button>
+  </div>
+  </div>
+</div>`);
+    const c=$("#amp"+n);
+    c.querySelector(".pa").onclick=()=>setAmp(n,{pa:!(amps[n]&&amps[n].pa)});
+    c.querySelector(".atu").onclick=()=>setAmp(n,{atu:!(amps[n]&&amps[n].atu)});
+    c.querySelector(".bm").onclick=()=>setAmp(n,{bandMode:amps[n]&&amps[n].bandMode==="AUTO"?"MANUAL":"AUTO"});
+    c.querySelector(".bsel").onchange=e=>setAmp(n,{band:+e.target.value});
+    c.querySelector(".tune").onclick=()=>setAmp(n,{tune:true});
+    c.querySelector(".to").onchange=e=>setAmp(n,{txTimeout:+e.target.value});
+    c.querySelector(".off").onclick=()=>{if(confirm(`Switch amp ${n} off? It cannot be switched on again over the network.`))setAmp(n,{power:false})};
+    const tx=c.querySelector(".txbtn");
+    tx.onpointerdown=e=>{e.preventDefault();tx.setPointerCapture(e.pointerId);startTx(n)};
+    ["pointerup","pointercancel","lostpointercapture"].forEach(ev=>tx.addEventListener(ev,()=>stopTx(n)));
+    if(amps[n])renderAmp(n);
+  }
+}
+// Hold to transmit: TX1 on press (the bridge keeps the amp keyed), TX0 on
+// release. If the page is closed, the bridge sends TX0 itself.
+function startTx(n){
+  if(txTimers[n])return;
+  txTimers[n]=1;
+  send({amp:n,tx:true},r=>{
+    if(r.error){toast(r.error,true);stopTx(n);return}
+    const x=(r.results||[])[0]||{};
+    if(r.ok===false){toast(`TX1: ${x.error||x.status} ${x.reply||""}`,true);stopTx(n)}
+  });
+  $("#amp"+n+" .txbtn").classList.add("on");
+}
+function stopTx(n){
+  if(!txTimers[n])return;
+  delete txTimers[n];
+  if(ws&&ws.readyState===1)send({amp:n,tx:false},()=>{});
+  const b=$("#amp"+n+" .txbtn");if(b)b.classList.remove("on");
+}
+window.addEventListener("blur",()=>Object.keys(txTimers).forEach(stopTx));
+document.addEventListener("visibilitychange",()=>{if(document.hidden)Object.keys(txTimers).forEach(stopTx)});
+
+function renderAmp(n){
+  const c=$("#amp"+n),s=amps[n];if(!c||!s)return;
+  const q=k=>c.querySelector(k), m=s.meters||{};
+  c.classList.toggle("offline",!s.online);
+  q(".nm").textContent=s.name||("Amp "+n);
+  const st=q(".st");
+  st.textContent=!s.enabled?"disabled":s.online?"online":"offline";st.className="badge st "+(s.online?"ok":"bad");
+  q(".ptt").style.display=s.ptt?"":"none";q(".ptt").className="badge ptt tx";
+  q(".pe").style.display=s.paInLine?"":"none";q(".pe").className="badge pe warn";
+  q(".po").textContent=fmt(m.powerOut);
+  q(".pob").style.width=Math.min(100,(m.powerOut||0)/1.25)+"%";
+  q(".pi").textContent=fmt(m.powerIn);
+  q(".so").textContent=fmt(m.swrOut,2);q(".so").classList.toggle("hi",m.swrOut>3);
+  q(".si").textContent=fmt(m.swrIn,2);q(".si").classList.toggle("hi",m.swrIn>3);
+  q(".tp").textContent=fmt(m.temp);q(".tp").classList.toggle("hi",m.temp>70);
+  q(".vo").textContent=fmt(m.voltage,2);q(".vo").classList.toggle("hi",m.voltage>15);
+  q(".cu").textContent=fmt(m.current,2);q(".cu").classList.toggle("hi",m.current>25);
+  q(".al").textContent=m.alc??"–";
+  q(".bd").textContent=s.band??"–";
+  const tripMsg=s.trip?(s.faults||[]).filter(f=>f!=="high power"&&f!=="over temperature"):[];
+  const warnMsg=s.warning?(s.faults||[]).filter(f=>f==="high power"||f==="over temperature"):[];
+  q(".trip").style.display=tripMsg.length?"block":"none";q(".trip").textContent="Protection: "+tripMsg.join(", ");
+  q(".wrn").style.display=warnMsg.length?"block":"none";q(".wrn").textContent="Warning: "+warnMsg.join(", ");
+  const busy=!s.online||s.ptt;
+  q(".pa").classList.toggle("on",!!s.pa);q(".pa").textContent=s.pa?"PA on":"PA off";
+  q(".atu").classList.toggle("on",!!s.atu);q(".atu").textContent=s.atu?"ATU on":"ATU off";
+  q(".bm").textContent=s.bandMode??"–";q(".bm").classList.toggle("on",s.bandMode==="AUTO");
+  const bs=q(".bsel");if(document.activeElement!==bs&&s.bandIndex!==null)bs.value=s.bandIndex;
+  const to=q(".to");if(document.activeElement!==to)to.value=s.txTimeout??"";
+  [".pa",".atu",".bm",".bsel",".to"].forEach(k=>q(k).disabled=busy);
+  q(".off").disabled=!s.online;
+  const t=s.tune||{};
+  q(".tune").disabled=!s.online||t.state==="running";q(".tune").textContent=t.state==="running"?"Tuning…":"Tune";
+  q(".tr").textContent=t.state&&t.state!=="none"?`Last tune: ${t.state}${t.metric!==null?` (metric ${t.metric})`:""}${t.word&&t.word!=="000000"?`, ATU ${t.word}`:""}.`:"";
+  q(".idv").textContent=s.fw?`${s.id} ${s.fw}`:"";
+  const tx=q(".txbtn");tx.style.display=info.allowNetTx?"":"none";tx.disabled=!s.online;
+}
+
+// ---- CAT console
+function catSend(){
+  const cmd=$("#catCmd").value.trim();if(!cmd)return;
+  const n=+$("#catAmp").value, log=$("#catLog");
+  send({amp:n,cat:cmd},r=>{
+    const x=(r.results||[])[0]||{};
+    log.textContent+=`amp${n} > ${cmd}\n       < ${r.error||((x.reply||"")+" "+(x.status!=="ok"?(x.error||x.status):""))}\n`;
+    log.scrollTop=log.scrollHeight;
+  });
+  $("#catCmd").select();
+}
+$("#catSend").onclick=catSend;
+$("#catCmd").onkeydown=e=>{if(e.key==="Enter")catSend()};
+
+// ---- settings
+const CFG=[
+  ["network","Network",[["hostname","Hostname"],["wifiSsid","WiFi SSID"],["wifiPass","WiFi password","password"],["ethEnabled","Use Ethernet (ESP32-POE)","bool"],["dhcp","DHCP","bool"],["ip","Static IP"],["netmask","Netmask"],["gateway","Gateway"],["dns","DNS"]]],
+  ["access","Login and TX",[["adminUser","User"],["adminPass","New password","password"],["allowNetTx","Allow keying (TX) over the network","bool"]]],
+  ["mqtt","MQTT",[["enabled","Enabled","bool"],["host","Broker host"],["port","Port","number"],["user","User"],["pass","Password","password"],["baseTopic","Base topic"],["haDiscovery","Home Assistant discovery","bool"],["haPrefix","Discovery prefix"]]],
+];
+const AMPF=[["enabled","Enabled","bool"],["name","Name"],["uart","UART","number"],["rxPin","RX pin","number"],["txPin","TX pin","number"],["pollMs","Poll interval (ms)","number"]];
+function field(id,label,type,val){
+  if(type==="bool")return `<label class="cb"><input type="checkbox" id="${id}" ${val?"checked":""}>${esc(label)}</label>`;
+  return `<div><label for="${id}">${esc(label)}</label><input id="${id}" type="${type==="number"?"number":type==="password"?"password":"text"}" value="${type==="password"?"":esc(val)}" ${type==="password"?'placeholder="unchanged" autocomplete="new-password"':""}></div>`;
+}
+async function loadConfig(){
+  try{
+    const r=await fetch("/api/config");const c=await r.json();
+    let h="";
+    for(const [sec,title,fs] of CFG){h+=`<fieldset><legend>${title}</legend><div class="form">`+fs.map(([k,l,t])=>field(`c_${sec}_${k}`,l,t,c[sec][k])).join("")+"</div></fieldset>"}
+    c.amps.forEach((a,i)=>{h+=`<fieldset><legend>Amplifier ${i+1}</legend><div class="form">`+AMPF.map(([k,l,t])=>field(`c_amp${i}_${k}`,l,t,a[k])).join("")+"</div></fieldset>"});
+    $("#cfgForm").innerHTML=h;$("#cfgForm").dataset.amps=c.amps.length;
+  }catch(e){toast("cannot load settings",true)}
+}
+function readField(id,type){const e=$("#"+id);return type==="bool"?e.checked:type==="number"?Number(e.value):e.value}
+$("#cfgReload").onclick=e=>{e.preventDefault();loadConfig()};
+$("#cfgSave").onclick=async e=>{
+  e.preventDefault();
+  const c={};
+  for(const [sec,,fs] of CFG){c[sec]={};for(const [k,,t] of fs)c[sec][k]=readField(`c_${sec}_${k}`,t)}
+  c.amps=[];for(let i=0;i<+$("#cfgForm").dataset.amps;i++){const a={};for(const [k,,t] of AMPF)a[k]=readField(`c_amp${i}_${k}`,t);c.amps.push(a)}
+  try{
+    const r=await fetch("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)});
+    const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+    toast(j.rebootRequired?"Saved. Reboot to apply the network settings.":"Saved");
+    loadConfig();
+  }catch(err){toast("save failed: "+err.message,true)}
+};
+
+// ---- system
+async function loadInfo(){
+  try{
+    const j=await (await fetch("/api/info")).json();
+    const rows=[["Firmware",j.firmware],["Board",j.board],["Hostname",j.hostname],["IP",j.ip],["Network",j.network],["MQTT",j.mqtt],["Uptime",Math.floor(j.uptime/3600)+" h "+Math.floor(j.uptime%3600/60)+" min"],["Free heap",j.heap+" bytes"]];
+    $("#sysInfo").innerHTML=rows.map(([k,v])=>`<div><label>${k}</label>${esc(v)}</div>`).join("");
+  }catch(e){toast("cannot load status",true)}
+}
+$("#reboot").onclick=async()=>{if(!confirm("Reboot the bridge?"))return;await fetch("/api/reboot",{method:"POST"});toast("Rebooting…");setTimeout(()=>location.reload(),8000)};
+$("#fwGo").onclick=()=>{
+  const f=$("#fwFile").files[0];if(!f){toast("choose firmware.bin first",true);return}
+  if(!confirm(`Install ${f.name} (${f.size} bytes)? Any network TX is released.`))return;
+  const x=new XMLHttpRequest(),fd=new FormData(),p=$("#fwProg");
+  fd.append("firmware",f,f.name);
+  p.style.display="block";p.value=0;
+  x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded/e.total*100};
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(_){}
+    if(x.status===200){toast("Update installed, rebooting…");setTimeout(()=>location.reload(),15000)}
+    else toast("update failed: "+(j.error||x.status),true)};
+  x.onerror=()=>toast("upload failed",true);
+  x.open("POST","/api/update");x.send(fd);
+};
+
+connect();
+</script>
+</body>
+</html>

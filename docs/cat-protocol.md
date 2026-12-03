@@ -1,0 +1,83 @@
+# OpenXPA125B CAT protocol (v0.2)
+
+Port: rear 3.5 mm "CI-V" jack (USART3, PB10 TX / PB11 RX, 3.3 V TTL).
+**115200 baud, 8N1** (baud rate in `CAT_BAUD`, `include/config.h`). Stock uses 4800 on this jack; the bootloader's XMODEM update keeps its own rate.
+The vendor bootloader uses the same jack for XMODEM updates.
+
+The amplifier never sends anything unprompted. The stock FT-817 radio polling on this jack
+is not part of this firmware.
+
+## Framing
+
+Kenwood-style ASCII. Each command is two letters plus an optional parameter, terminated by `;`.
+CR or LF also work as terminators. Letters are case-insensitive, and spaces are ignored.
+
+| Form | Meaning | Reply |
+|---|---|---|
+| `XX;` | read | `XX<value>;` |
+| `XX<p>;` | set | `XX<new value>;` |
+
+Errors:
+
+| Reply | Meaning |
+|---|---|
+| `?;` | unknown command, syntax error, or a line longer than 32 characters |
+| `E1;` | parameter out of range |
+| `E2;` | not available |
+| `E3;` | busy: the change is not allowed during TX or while a tune runs (the front keys behave the same way in stock) |
+
+Settings changed over CAT are stored in the EEPROM exactly like a key press, in the stock layout.
+
+## Commands
+
+| Cmd | Set | Read reply | Meaning |
+|---|---|---|---|
+| `ID` | | `IDOpenXPA125B;` | identify |
+| `FV` | | `FV0.2.7;` | firmware version |
+| `PS` | `PS0` | `PS1;` | power. `PS0` replies `PS0;`, then shuts down like the power key (PA off, 1 s, PWR_EN released). The unit cannot be switched on over CAT. |
+| `OP` | `OP0`/`OP1` | `OP1;` | PA setting off/on (the "PA" key). With 1 the PA is switched in on the next PTT. |
+| `PE` | | `PE1;` | PA really in line right now (PA_PEN driven) |
+| `AT` | `AT0`/`AT1` | `AT1;` | ATU off/on (the "ATU" key, drives ATU_EN) |
+| `TU` | `TU1` | `TU<s>;` | `TU1` starts a tune (like a long ATU press). Needs a low-power carrier (< 10 W) from the radio. Read: 0 none yet, 1 OK, 2 running, 3 failed (no match ≤ 650), 4 aborted (drive ≥ 10 W). A tune that starts leaves the ATU in line and switches the ATU setting (`AT`) on. |
+| `TR` | | `TR<s>,<metric>,<hhhhhh>;` | last tune: state as in `TU`, final bridge metric (lower is better, ≤ 650 = success), stored ATU word for the current band (000000 = no memory) |
+| `BM` | `BM0`/`BM1` | `BM1;` | band mode: **1 = AUTO** (band voltage from the radio), **0 = MANUAL** (keys/CAT). Same coding as the stock EEPROM. |
+| `BN` | `BN00`..`BN10` | `BN05;` | band in use: 00 = 160 m, 01 = 80, 02 = 60, 03 = 40, 04 = 30, 05 = 20, 06 = 17, 07 = 15, 08 = 12, 09 = 10, 10 = 6 m. Setting a band switches to MANUAL. |
+| `AL` | | `AL<n>;` | ALC output, DAC counts (2730 = no reduction, as in stock) |
+| `SI` | | `SI<n>;` | input SWR ×100 |
+| `SO` | | `SO<n>;` | output SWR ×100 |
+| `PI` | | `PI<n>;` | input power, 0.1 W |
+| `PO` | | `PO<n>;` | output power, 0.1 W |
+| `TP` | | `TP<n>;` | heatsink temperature, 0.1 °C |
+| `CU` | | `CU<n>;` | PA current, 0.01 A |
+| `VO` | | `VO<n>;` | supply voltage, 0.01 V |
+| `MT` | | `MT<al>,<si>,<so>,<pi>,<po>,<tp>,<cu>,<vo>;` | all meters in one reply |
+| `ST` | | `ST<hhhh>;` | fault and warning flags (hex), see below |
+| `TX` | `TX0`/`TX1` | `TX1;` | key the amplifier over CAT, like the rear PTT input. `TX1` keys and must be **repeated before the timeout (`TO`) runs out**, otherwise the amp drops back to RX by itself. `TX0` releases at once. Rear PTT and CAT keying are OR-ed: either one keys the amp. All protections apply as with the PTT pin. This only switches the amplifier: the radio still has to transmit. Read gives the CAT keying state. |
+| `TO` | `TO1`..`TO600` | `TO010;` | CAT keying timeout in seconds, default 10. Stored in EEPROM (0x010, an address stock does not use). |
+| `PT` | | `PT0;` / `PT1;` | amplifier keyed (debounced rear PTT or CAT `TX1`) |
+| `RA` | | `RA<n0>,…,<n11>;` | raw ADC counts, 12 ranks in stock order (debug/calibration) |
+| `RL` | | `RL<hhhhhh>;` | relay shift register word as last sent (debug) |
+
+Meters use the stock conversions. Power and SWR readings are peak-held like on the stock display.
+
+### Fault flags (`ST`)
+
+Bits 0, 1, 3, 4, 5 and 6 are the stock protection trips: the PA is taken out of line at once and
+the flag stays set until PTT is released (stock behaviour). Bits 2 and 7 are warnings only, at the
+limits where the stock display highlights a value.
+
+| Bit | Value | Flag |
+|---|---|---|
+| 0 | 0x0001 | high reverse power |
+| 1 | 0x0002 | high SWR |
+| 2 | 0x0004 | high power, Pout > 110 W (warning) |
+| 3 | 0x0008 | over current |
+| 4 | 0x0010 | low efficiency |
+| 5 | 0x0020 | ALC out of control |
+| 6 | 0x0040 | over driving |
+| 7 | 0x0080 | over temperature, > 70 °C (warning) |
+
+### `RA` rank order
+
+0 PA0 (n.c.), 1 BAND_VOLT, 2 PIN_FWD, 3 PIN_REV, 4 PA_ISEN, 5 PA6 (n.c.), 6 PA7 (n.c.),
+7 PA_TEMP, 8 PO_REV, 9 PO_FWD, 10 ATU_G, 11 VOLT_IN. VREF+ is 3.000 V, so one count is 0.732 mV.

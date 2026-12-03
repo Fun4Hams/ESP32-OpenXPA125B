@@ -1,0 +1,18 @@
+# PlatformIO build output
+.pio/
+
+# VS Code: keep the recommended extensions, ignore files PlatformIO generates per machine
+.vscode/*
+!.vscode/extensions.json
+
+# Generated at every build by scripts/embed_web.py from web/index.html
+include/web_index.h
+
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor clutter
+.DS_Store
+*.swp
+*~

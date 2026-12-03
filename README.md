@@ -1,0 +1,108 @@
+# ESP32-OpenXPA125B
+
+Network bridge for the OpenXPA125B CAT protocol (Xiegu XPA125B amplifier).
+One ESP32 talks to up to 2 amplifiers (3 on ESP32-S3) over their CAT jacks (115200 8N1) and
+makes them available over IP.
+
+**Status: 0.1.6.** CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
+WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/api.md)), firmware
+update over the network, and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
+Tested with two amplifiers on an ESP32 DevKit: CAT on both ports, web page, REST, WebSocket, MQTT
+set/get and network TX (TX1 held past the amp's timeout, TX0 releases) into a dummy load. Not yet
+tested on hardware: the Olimex ESP32-POE and ESP32-S3 targets (they build) and Home Assistant discovery.
+Use network keying only with a setup you can watch: the bridge keeps the amplifier keyed until it gets `TX0`, the web page that keyed it disconnects, or the amp goes offline.
+
+## Web frontend
+
+Open `http://openxpa.local/` (or the IP) and log in. Tabs:
+
+* **Amplifiers:** live meters, faults and controls for each amp (PA, ATU, AUTO/MANUAL, band, tune,
+  CAT TX timeout, power off) and a *Hold to transmit* button when network TX is allowed. The page sends
+  `TX1` when the button is pressed (the bridge keeps the amp keyed) and `TX0` when it is released or
+  the page loses focus; if the page disconnects, the bridge sends `TX0` itself.
+* **CAT console:** raw CAT commands to any amp.
+* **Settings:** network, login, network TX on/off, MQTT and Home Assistant discovery, pins of every port.
+* **System:** status, firmware update over the network (upload `firmware.bin`), reboot.
+
+The page is `web/index.html`. `scripts/embed_web.py` gzips it into `include/web_index.h` at every
+build, so it is part of the firmware and of every update; no file system upload is needed.
+
+**Partitions:** `esp32dev` and `esp32-poe` use `min_spiffs.csv` (2 × 1.9 MB app for OTA, LittleFS for
+the configuration). Coming from an older build, flash once over USB; this erases the stored
+configuration.
+
+## Build (VS Code + PlatformIO)
+
+Open this folder in VS Code with the PlatformIO IDE extension. **Upload** and **Monitor** use the default
+environment `esp32dev`; pick another one in the status bar (or `pio run -e esp32-poe -t upload`). Never
+upload all environments to one board. `pio run -e esp32dev -e esp32-poe -e esp32s3` builds all three.
+
+| Env | Board | Network | Amps | CAT pins (RX / TX) |
+|---|---|---|---|---|
+| `esp32dev` | ESP32 DevKit | WiFi | 2 | amp1 GPIO18 / GPIO19, amp2 GPIO16 / GPIO17 |
+| `esp32-poe` | Olimex ESP32-POE | Ethernet (LAN8720), WiFi fallback | 2 | amp1 GPIO36 / GPIO4 (UEXT 4 / 3), amp2 GPIO35 / GPIO33 (EXT2) |
+| `esp32s3` | ESP32-S3 DevKitC-1 | WiFi | 3 | amp1 GPIO4 / GPIO5, amp2 GPIO6 / GPIO7, amp3 GPIO15 / GPIO16 |
+
+Pins and UARTs are only defaults: they are stored in the configuration and can be changed later.
+The CAT jack is 3.3 V TTL: connect ESP TX to the amp's RX (PB11), ESP RX to the amp's TX (PB10), and GND.
+Put a 1 kΩ resistor in series with each ESP RX line: when the amp is on and the ESP32 is not, the amp's TX
+line can otherwise feed the ESP32 through its pin and stop it from booting. On a DevKit this showed up with
+GPIO26 (an RTC pin), which is why amp 1 moved to GPIO18/19.
+
+The pins are saved in the configuration once it has been written, so a board that already has a
+configuration keeps its old pins after a firmware update. Change them on the console with
+`port <n> <uart> <rx> <tx>` (e.g. `port 1 1 18 19`) or with `factory-reset`.
+On the ESP32-S3 the console runs on the native USB port, so UART0 is free for the third amp.
+
+## First setup
+
+1. Flash, open the serial monitor (115200) and type `help`.
+2. Either set WiFi on the console (`wifi <ssid> <pass>`, then `reboot`), plug in Ethernet on the
+   ESP32-POE, or join the setup access point `OpenXPA-xxxx` (password `openxpa125b`), which opens
+   after 20 s without a network (60 s when WiFi is configured, 2 min after a lost connection).
+3. Change the login: `login <user> <pass>` (default `admin` / `admin`).
+4. `status` shows the network and every amplifier; `amp1 MT;` sends a raw CAT command.
+
+## How the CAT driver works
+
+* One command at a time per port, then wait for its reply (150 ms timeout). User commands go
+  before polling. After 3 missed replies an amp counts as offline and is probed with `ID;` every 2 s.
+* Polling: `MT ST PT PE` every 250 ms (per amp, configurable), `PS OP AT BM BN TO TX TU TR` every 2 s,
+  `TU` fast while a tune runs. Every reply updates a cached state, and changes are reported to
+  listeners (web API and MQTT).
+* **Network keying:** `TX1` keys, `TX0` releases. While keyed the bridge repeats `TX1` 2 s before
+  the amplifier's timeout (`TO`) runs out, until `TX0`. A web page that disconnects while keyed gets
+  a `TX0` sent for it.
+  Network TX can be switched off completely (`allowNetTx`).
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `platformio.ini` | build environments |
+| `include/` | all header files; `include/config.h` holds compile-time defaults (timeouts, poll rates, pins) |
+| `src/settings.cpp` | configuration, JSON in LittleFS `/config.json` |
+| `src/net_manager.cpp` | Ethernet, WiFi, setup AP, mDNS |
+| `src/cat/cat_port.cpp`, `include/cat/` | CAT driver and cached amp state |
+| `src/amps.cpp` | all ports, change listeners |
+| `src/console.cpp` | serial console |
+| `src/amp_json.cpp` | JSON state and set commands shared by all interfaces |
+| `src/web_api.cpp` | HTTP server: REST under `/api`, WebSocket `/ws` |
+| `src/mqtt_bridge.cpp` | MQTT and Home Assistant discovery |
+| `include/app_lock.h` | lock between the web server task and `loop()` |
+| `docs/api.md` | REST, WebSocket and MQTT reference |
+| `web/index.html` | web frontend (single file) |
+| `scripts/embed_web.py` | build step: web page into the firmware |
+| `tools/xpa_emulator.py` | XPA125B emulator on a serial port, for tests without an amplifier |
+| `tools/bridge_test.py` | network test of a running bridge |
+| `docs/testing.md` | how to test |
+| `docs/cat-protocol.md` | CAT protocol of the amplifier firmware |
+
+## Changes and license
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+Copyright (C) 2026 the ESP32-OpenXPA125B authors. This program is free software: you can redistribute
+it and/or modify it under the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later version. It is distributed
+WITHOUT ANY WARRANTY; see [LICENSE](LICENSE).

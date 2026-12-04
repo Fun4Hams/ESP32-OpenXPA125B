@@ -19,7 +19,7 @@ Use network keying only with a setup you can watch: the bridge keeps the amplifi
 
 Open `http://openxpa.local/` (or the IP) and log in. Tabs:
 
-* **Amplifiers:** live meters, fan PWM and speed, faults and controls for each amp (PA, ATU, AUTO/MANUAL,
+* **Amplifiers:** one card per amp that is enabled in the settings, with live meters, fan PWM and speed, faults and controls for each amp (PA, ATU, AUTO/MANUAL,
   band, tune, CAT TX timeout, LCD backlight, power off) and a *Hold to transmit* button when network TX is allowed. The page sends
   `TX1` when the button is pressed (the bridge keeps the amp keyed) and `TX0` when it is released or
   the page loses focus; if the page disconnects, the bridge sends `TX0` itself.

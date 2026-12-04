@@ -76,7 +76,8 @@ ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
   </nav>
 </header>
 <main>
-<section id="amps" class="on"><div class="grid" id="ampGrid"><div class="card">Connecting…</div></div></section>
+<section id="amps" class="on"><div class="grid" id="ampGrid"><div class="card">Connecting…</div></div>
+  <div class="card" id="noAmps" style="display:none">No amplifier is enabled. Enable one under Settings.</div></section>
 
 <section id="cat">
   <div class="card">
@@ -96,7 +97,7 @@ ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
     <div class="form" style="margin-top:12px">
       <div><label for="xfAmp">Amplifier</label><select id="xfAmp"></select></div>
       <div><label for="xfFile">Update file (.xgf)</label><input type="file" id="xfFile" accept=".xgf"></div>
-      <label class="cb"><input type="checkbox" id="xfUp" checked>Enter update mode over CAT (<code>UP1</code>)</label>
+      <label class="cb"><input type="checkbox" id="xfUp" checked><span>Enter update mode over CAT (<code>UP1</code>)</span></label>
     </div>
     <div class="alert warn" style="display:block">Entering update mode <b>erases the amplifier's firmware</b> at once. From then on
       the amplifier only works again after a successful firmware upload. If the upload fails, enter update mode again
@@ -197,12 +198,9 @@ const setAmp=(n,set)=>send({amp:n,set});
 // ---- amp cards
 function buildCards(){
   const g=$("#ampGrid");g.innerHTML="";
-  const sel=$("#catAmp"),xs=$("#xfAmp"),xv=xs.value;sel.innerHTML="";xs.innerHTML="";
   for(let n=1;n<=info.amps;n++){
-    sel.insertAdjacentHTML("beforeend",`<option value="${n}">Amp ${n}</option>`);
-    xs.insertAdjacentHTML("beforeend",`<option value="${n}">Amp ${n}</option>`);
     g.insertAdjacentHTML("beforeend",`
-<div class="card offline" id="amp${n}">
+<div class="card offline" id="amp${n}" style="display:none">
   <h2><span class="nm">Amp ${n}</span><span class="badge st">offline</span><span class="badge ptt" style="display:none">TX</span><span class="badge pe" style="display:none">PA in line</span><span class="badge fl warn" style="display:none">firmware update</span></h2>
   <div class="live">
   <div class="alert bad trip"></div><div class="alert warn wrn"></div>
@@ -252,7 +250,25 @@ function buildCards(){
     ["pointerup","pointercancel","lostpointercapture"].forEach(ev=>tx.addEventListener(ev,()=>stopTx(n)));
     if(amps[n])renderAmp(n);
   }
-  if(xv)xs.value=xv;
+  showEnabled();
+}
+// Only amps that are enabled in the settings are shown and offered in the
+// CAT console and firmware update pickers.
+let shownAmps="";
+function showEnabled(){
+  const on=[];
+  for(let n=1;n<=(info.amps||0);n++){
+    const s=amps[n],c=$("#amp"+n);
+    if(s&&s.enabled)on.push(n);
+    if(c)c.style.display=s&&s.enabled?"":"none";
+  }
+  const key=on.map(n=>n+":"+(amps[n].name||"")).join(",");
+  if(key===shownAmps&&$("#catAmp").options.length)return;
+  shownAmps=key;
+  const opts=on.map(n=>`<option value="${n}">${esc((amps[n]&&amps[n].name)||("Amp "+n))}</option>`).join("");
+  for(const id of ["#catAmp","#xfAmp"]){const e=$(id),v=e.value;e.innerHTML=opts;if(on.includes(+v))e.value=v}
+  const none=!on.length&&Object.keys(amps).length>=info.amps;
+  $("#noAmps").style.display=none?"":"none";
 }
 // Hold to transmit: TX1 on press (the bridge keeps the amp keyed), TX0 on
 // release. If the page is closed, the bridge sends TX0 itself.
@@ -279,6 +295,7 @@ function renderAmp(n){
   const c=$("#amp"+n),s=amps[n];if(!c||!s)return;
   const q=k=>c.querySelector(k), m=s.meters||{};
   c.classList.toggle("offline",!s.online);
+  showEnabled();
   q(".nm").textContent=s.name||("Amp "+n);
   const st=q(".st");
   st.textContent=!s.enabled?"disabled":s.online?"online":"offline";st.className="badge st "+(s.online?"ok":"bad");

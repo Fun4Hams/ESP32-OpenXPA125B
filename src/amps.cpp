@@ -15,6 +15,8 @@ void Amps::begin() {
     const AmpConfig &c = settings.amps[i];
     ports_[i]->end();
     if (c.enabled) ports_[i]->begin(c.uart, c.rxPin, c.txPin, c.pollMs);
+    // enabled, name or pins may have changed: let the web page and MQTT republish
+    for (auto &l : listeners_) l(i, 0xFFFFFFFF);
   }
 }
 

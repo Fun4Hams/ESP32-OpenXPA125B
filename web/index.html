@@ -97,7 +97,7 @@ ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
     <div class="form" style="margin-top:12px">
       <div><label for="xfAmp">Amplifier</label><select id="xfAmp"></select></div>
       <div><label for="xfFile">Update file (.xgf)</label><input type="file" id="xfFile" accept=".xgf"></div>
-      <label class="cb"><input type="checkbox" id="xfUp" checked><span>Enter update mode over CAT (<code>UP1</code>)</span></label>
+      <label class="cb"><input type="checkbox" id="xfUp" checked><span>Enter update mode over CAT (<code>UP</code>)</span></label>
     </div>
     <div class="alert warn" style="display:block">Entering update mode <b>erases the amplifier's firmware</b> at once. From then on
       the amplifier only works again after a successful firmware upload. If the upload fails, enter update mode again
@@ -113,9 +113,10 @@ ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
     <ol class="steps small">
       <li>Choose the amplifier and the <code>.xgf</code> update file, then <b>Upload and start</b>. The bridge keeps the file
         and stops CAT on that port until the transfer has ended.</li>
-      <li><b>Over CAT</b> (ticked, needs OpenXPA125B 0.3.1 or later): the bridge sends <code>UP1</code>. The amplifier shows
-        "Erasing Flash..", then "Waiting Connect..", and the transfer starts by itself. If the amplifier refuses
-        (keyed, tuning, older firmware, unknown bootloader), nothing is erased and the bridge says why.<br>
+      <li><b>Over CAT</b> (ticked, needs OpenXPA125B 0.3.2 or later): the bridge sends <code>UP1</code>, the amplifier
+        shows "FW UPDATE ARMED" and answers with a token, and the bridge sends the token back at once. The amplifier then
+        shows "Erasing Flash..", then "Waiting Connect..", and the transfer starts by itself. If the amplifier refuses
+        (keyed, tuning, older firmware, unknown bootloader, wrong token), nothing is erased and the bridge says why.<br>
         <b>By hand</b> (unticked): switch the amplifier off, hold <b>PA</b> and <b>BAND</b>, press <b>POWER</b>, release the keys
         when the bootloader screen appears, then press <b>PA</b> (UPDATE). The bridge waits up to 5 minutes for it.</li>
       <li>The transfer (XMODEM-1K, 115200 baud) takes about a minute. When it is complete the amplifier starts the new
@@ -360,7 +361,7 @@ function renderFlash(f){
   const a=`Amp ${f.amp}`;
   let t;
   if(xfUploading)t="Uploading the file to the bridge…";
-  else if(f.state==="entering")t=`<b>${a}: sending UP1…</b>`;
+  else if(f.state==="entering")t=f.armed?`<b>${a}: armed, token sent back…</b>`:`<b>${a}: sending UP1…</b>`;
   else if(f.state==="waiting")t=f.viaCat?`<b>${a}: update mode entered</b>, the amplifier erases its firmware and asks for the file (${f.elapsed||0} s).`
     :`<b>${a}: waiting for the bootloader</b> (${f.elapsed||0} s). Start update mode at the amplifier: PA + BAND + POWER, then PA.`;
   else if(f.state==="sending")t=`<b>${a}: sending</b> block ${f.acked} of ${f.blocks} (${f.progress} %)${f.retries?`, ${f.retries} retries`:""}.`;
@@ -409,7 +410,7 @@ $("#xfGo").onclick=()=>{
 };
 function xfConfirm(n,name){
   return confirm($("#xfUp").checked
-    ?`Update amp ${n} with ${name}?\n\nThe bridge sends UP1: the amplifier ERASES its firmware at once and only works again after a successful upload. If the upload fails, you have to enter update mode by hand (PA + BAND while switching on, then PA) and start again.`
+    ?`Update amp ${n} with ${name}?\n\nThe bridge enters update mode over CAT (UP1, then the amplifier's token): the amplifier ERASES its firmware at once and only works again after a successful upload. If the upload fails, you have to enter update mode by hand (PA + BAND while switching on, then PA) and start again.`
     :`Update amp ${n} with ${name}?\n\nCAT on this port stops. Then enter update mode at the amplifier (PA + BAND while switching on, then PA): this erases its firmware, so it only works again after a successful upload.`);
 }
 $("#xfStart").onclick=()=>{const n=+$("#xfAmp").value;if(xfConfirm(n,flash.image?flash.image.name:"the stored file"))xfStart()};

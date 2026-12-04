@@ -3,15 +3,17 @@
 //
 // The vendor bootloader of the XPA125B receives the update file (.xgf) with
 // XMODEM-1K on the same jack as CAT, at 115200 8N1. Its update mode is entered
-// either over CAT with UP1 (OpenXPA125B 0.3.1 and later), or by hand: switch
+// either over CAT (OpenXPA125B 0.3.2 and later: UP1 arms and the amp answers
+// with a token, the token sent back starts update mode), or by hand: switch
 // the amp on with PA and BAND held, then press PA (UPDATE). Either way the
 // bootloader erases the application at once and asks for the file with 'C':
 // from then on the amp has no firmware until an upload has succeeded.
 //
 // Flow: the image is uploaded to the bridge once and kept in the unused OTA
 // app partition of the ESP32 (it can be larger than the free RAM). start()
-// takes the amp's UART from the CAT driver, sends UP1 if asked to (and stops
-// with an error, nothing erased, unless the amp answers UP1;), and waits for the bootloader's
+// takes the amp's UART from the CAT driver, does the UP1 / UP<token> exchange
+// if asked to (and stops with an error, nothing erased, if the amp refuses),
+// and waits for the bootloader's
 // 'C' (or NAK), then sends 1024 byte blocks with CRC-16 (8 bit checksum if the
 // receiver asked with NAK), and EOT at the end. The CAT driver gets the UART
 // back when the transfer has ended, failed or was cancelled.
@@ -28,7 +30,7 @@ bool uploadEnd(const String &name, size_t size, String &err);
 void invalidateImage();  // the bridge's own OTA update is about to use the partition
 
 // Start / cancel a transfer to amp (0-based). With enterUpdateMode the bridge
-// sends UP1 first; otherwise the user starts the update mode at the amp. Take AppLock.
+// enters update mode over CAT first (UP1, token); otherwise the user starts the update mode at the amp. Take AppLock.
 bool start(int amp, bool enterUpdateMode, String &err);
 void cancel();
 

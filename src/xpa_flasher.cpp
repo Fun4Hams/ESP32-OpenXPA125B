@@ -66,6 +66,7 @@ static String error;
 static bool viaCat = false;      // update mode entered with UP1
 static bool erased = false;      // the amp's application is gone (UP1 accepted or bootloader answered)
 static String upReply;
+static bool armed = false;       // UP1 answered with a token, token sent back
 static uint32_t ver = 1;
 static uint8_t pkt[3 + XM_BLOCK + 2];
 
@@ -277,6 +278,7 @@ bool start(int a, bool enterUpdateMode, String &err) {
   viaCat = enterUpdateMode;
   erased = false;
   upReply = "";
+  armed = false;
   if (viaCat) {
     // the CAT driver is paused, so nothing else is in flight on the line
     uart->write((const uint8_t *)"UP1;", 4);
@@ -326,28 +328,54 @@ void loop() {
     canCount = 0;
 
     switch (state) {
-      case St::Entering:
-        // CAT reply to UP1: "UP1;" or an error ("E3;", "E2;", "?;")
+      case St::Entering: {
+        // Two stages (CAT protocol 0.3.2): UP1 arms and the amp answers
+        // UP<token>; (1000..9999). The token sent back within 5 s answers UP2;
+        // and starts the bootloader. Errors: E3 keyed/tuning, E2 unknown
+        // bootloader, E1 wrong token, ?; no UP command.
         if (b == '\r' || b == '\n' || b == ' ') break;
         upReply += (char)b;
-        if (b == ';') {
-          if (upReply == "UP1;") {
-            erased = true;
-            Serial.printf("[flash] amp%d: update mode entered, waiting for the bootloader\n", amp + 1);
-            setState(St::Waiting);
-            return;
-          }
-          String why = upReply == "E3;"   ? "the amplifier is keyed or tuning (E3), nothing was changed"
-                       : upReply == "E2;" ? "the amplifier refuses UP1: unknown bootloader version (E2), nothing was "
-                                            "changed. Enter update mode by hand (PA + BAND)"
-                       : upReply == "?;"  ? "the amplifier firmware does not know UP (needs OpenXPA125B 0.3.1), "
-                                            "nothing was changed. Enter update mode by hand (PA + BAND)"
-                                          : "unexpected reply to UP1: " + upReply + ", nothing was changed";
-          finishTransfer(St::Failed, why);
+        if (upReply.length() > 16) upReply = "";
+        if (b != ';') break;
+        String r = upReply;
+        upReply = "";
+        String num = r.startsWith("UP") ? r.substring(2, r.length() - 1) : String("");
+        bool digits = num.length() > 0;
+        for (size_t k = 0; k < num.length(); k++)
+          if (!isDigit(num[k])) digits = false;
+        // UP2; after the token, or UP1; from 0.3.1 (single stage, already in update mode)
+        if ((armed && r == "UP2;") || (!armed && r == "UP1;")) {
+          erased = true;
+          Serial.printf("[flash] amp%d: update mode entered, waiting for the bootloader\n", amp + 1);
+          setState(St::Waiting);
           return;
         }
-        if (upReply.length() > 16) upReply = "";
-        break;
+        if (!armed && digits && num.length() == 4) {
+          // echo the token at once; no other command may come in between
+          String echo = "UP" + num + ";";
+          uart->write((const uint8_t *)echo.c_str(), echo.length());
+          armed = true;
+          sentAt = now;
+          changed();
+          Serial.printf("[flash] amp%d: armed, token %s sent back\n", amp + 1, num.c_str());
+          return;
+        }
+        String why;
+        if (r == "E3;")
+          why = "the amplifier is keyed or tuning (E3), nothing was changed";
+        else if (r == "E2;")
+          why = "the amplifier refuses UP: unknown bootloader version (E2), nothing was changed. "
+                "Enter update mode by hand (PA + BAND)";
+        else if (r == "E1;" && armed)
+          why = "the amplifier rejected the token (E1) and disarmed, nothing was changed";
+        else if (r == "?;" || r == "UP0;")
+          why = "the amplifier firmware does not support UP (needs OpenXPA125B 0.3.2), nothing was changed. "
+                "Enter update mode by hand (PA + BAND)";
+        else
+          why = "unexpected reply " + r + (armed ? " to the token" : " to UP1") + ", nothing was changed";
+        finishTransfer(St::Failed, why);
+        return;
+      }
 
       case St::Waiting:
         if (b == 'C' && !afterText) {
@@ -411,8 +439,11 @@ void loop() {
 
   switch (state) {
     case St::Entering:
-      if (now - sentAt > UP_REPLY_TIMEOUT_MS)
-        finishTransfer(St::Failed, "no reply to UP1 (amplifier off or not connected), nothing was changed");
+      if (now - sentAt > UP_REPLY_TIMEOUT_MS) {
+        if (armed) erased = true;  // the token may have arrived: assume the worst
+        finishTransfer(St::Failed, armed ? "no reply to the token: the amplifier may be in update mode now"
+                                         : "no reply to UP1 (amplifier off or not connected), nothing was changed");
+      }
       break;
     case St::Waiting:
       // let the web page count the waiting time
@@ -479,6 +510,7 @@ void statusToJson(JsonObject o) {
   if (state != St::Idle) {
     o["mode"] = useCrc ? "crc" : "checksum";
     o["viaCat"] = viaCat;
+    if (viaCat) o["armed"] = armed;
     // the amp has no firmware now: after a failure it needs update mode by hand
     o["erased"] = erased;
   }

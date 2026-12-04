@@ -30,7 +30,7 @@ TRIP_MASK = 0x007B
 
 
 class Amp:
-    def __init__(self, name="OpenXPA125B", fw="0.3.1"):
+    def __init__(self, name="OpenXPA125B", fw="0.3.2"):
         self.lock = threading.RLock()
         self.ident, self.fw = name, fw
         self.power = 1
@@ -59,7 +59,8 @@ class Amp:
         self.fan_stuck = False
         self.boot = None     # Bootloader while in update mode
         self.enter_boot = False  # UP1 accepted: start the bootloader after the reply
-        self.up_reply = "UP1;"   # 'up e2' / 'up old' simulate refusals
+        self.up_reply = "UP1;"   # 'up e2' / 'up old' / 'up e1' simulate refusals
+        self.up_token = None     # armed by UP1: (token, deadline)
 
     # -- simulation -------------------------------------------------------
     def keyed(self):
@@ -206,20 +207,33 @@ class Amp:
                     return "E1;"
                 self.timeout = int(p)
                 return "TO%03d;" % self.timeout
+            armed, self.up_token = self.up_token, None  # any command disarms
+            if armed and time.time() > armed[1]:
+                print("[emu] UP: armed timeout (5 s), disarmed")
+                armed = None
             if c == "UP":
                 if self.up_reply == "?;":
                     return "?;"
                 if p == "":
+                    if armed:
+                        self.up_token = armed
+                        return "UP%d;" % armed[0]
                     return "UP1;" if self.up_reply != "E2;" else "UP0;"
-                if p != "1":
-                    return "E1;"
                 if busy:
                     return "E3;"
-                if self.up_reply != "UP1;":
-                    return self.up_reply
-                print("[emu] UP1: rebooting into the bootloader's update mode")
-                self.enter_boot = True
-                return "UP1;"
+                if p == "1":
+                    if self.up_reply == "E2;":
+                        return "E2;"
+                    self.up_token = (random.randint(1000, 9999), time.time() + 5.0)
+                    print("[emu] UP1: FW UPDATE ARMED, token %d" % self.up_token[0])
+                    return "UP%d;" % self.up_token[0]
+                if armed and p.isdigit() and int(p) == armed[0] and self.up_reply != "E1;":
+                    print("[emu] UP%s: token ok, rebooting into the bootloader's update mode" % p)
+                    self.enter_boot = True
+                    return "UP2;"
+                if armed:
+                    print("[emu] UP%s: wrong token, disarmed" % p)
+                return "E1;"
             if c == "BL":
                 return onoff("backlight", allow_busy=True)
             if c == "FP" and p == "":
@@ -285,8 +299,8 @@ class Bootloader:
             h = self.buf[0]
             if h == self.EOT:
                 del self.buf[0]
+                self.finish()  # write the file first, then acknowledge
                 self.write(bytes([self.ACK]))
-                self.finish()
                 return
             if h == self.CAN:
                 if len(self.buf) >= 2 and self.buf[1] == self.CAN:
@@ -392,7 +406,8 @@ HELP = """commands:
   temp <C>        heatsink temperature
   fault <hex>     force fault flags (e.g. 2 = high SWR), 'fault 0' clears
   fan stuck|ok    tacho reads 0 (fan blocked) / normal
-  up ok|e2|old    answer to UP1: enter update mode / refuse with E2 / old firmware (?;)
+  up ok|e2|e1|old answer to UP: arm with a token / refuse with E2 / reject the token
+                  with E1 / old firmware (?;)
   boot [nak N] [checksum]
                   start the bootloader's XMODEM update (like PA+BAND+POWER, then PA);
                   'nak N' rejects every Nth block once, 'checksum' asks with NAK
@@ -425,7 +440,7 @@ def console(amp):
                     amp.forced_flags = int(w[1], 16)
                     amp.flags = amp.forced_flags
                 elif w[0] == "up":
-                    amp.up_reply = {"ok": "UP1;", "e2": "E2;", "old": "?;"}[w[1]]
+                    amp.up_reply = {"ok": "UP1;", "e2": "E2;", "e1": "E1;", "old": "?;"}[w[1]]
                 elif w[0] == "fan":
                     amp.fan_stuck = w[1] == "stuck"
                 elif w[0] == "boot":

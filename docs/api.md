@@ -83,7 +83,7 @@ sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `T
 | POST | `/api/update` | multipart form with `firmware.bin` | installs the bridge firmware and reboots; any network TX is released first |
 | POST | `/api/flash/image` | multipart form with the amp's `.xgf` file | stores it on the bridge: `{"ok", "flash"}` |
 | GET | `/api/flash` | | amplifier firmware update status, see below |
-| POST | `/api/flash/start` | `{"amp": 1}` | starts the update of that amp with the stored file; 409 if not possible |
+| POST | `/api/flash/start` | `{"amp": 1, "enterUpdateMode": true}` | starts the update of that amp with the stored file (`UP1` first if `enterUpdateMode`); 409 if not possible |
 | POST | `/api/flash/cancel` | | cancels a running update |
 
 Each result is `{"cmd": "OP1;", "status": "ok|error|timeout|queue_full|disabled|rejected", "reply": "OP1;", "error": "..."}`.
@@ -100,14 +100,19 @@ curl -u admin:admin -X POST -d '{"cmd":"MT;"}' http://openxpa.local/api/amps/1/c
 
 ## Amplifier firmware update
 
-The XPA125B's bootloader receives `.xgf` files with XMODEM-1K on the CAT jack (115200 8N1). It has to be
-started at the amp (switch on with PA and BAND held, then PA = UPDATE), so the flow is:
+The XPA125B's bootloader receives `.xgf` files with XMODEM-1K on the CAT jack (115200 8N1). Its update mode
+is entered with `UP1` over CAT (OpenXPA125B 0.3.1 and later) or at the amp (switch on with PA and BAND held,
+then PA = UPDATE). **Entering update mode erases the amp's firmware**: it works again only after a successful
+upload, and after a failed one update mode has to be entered by hand. The flow is:
 
 1. `POST /api/flash/image` with the file (multipart). It is kept in the bridge's spare OTA partition
    (max 496 KiB) until another file is uploaded or the bridge's own firmware is updated. A plain
    `firmware.bin` (unencrypted vector table) and sizes that are not a multiple of 16 are refused.
-2. `POST /api/flash/start` `{"amp": n}`: the CAT driver of that port pauses and the bridge waits up to 5 min
-   for the bootloader's `C` (CRC-16) or NAK (8 bit checksum).
+2. `POST /api/flash/start` `{"amp": n, "enterUpdateMode": true}`: the CAT driver of that port pauses. With
+   `enterUpdateMode` the bridge sends `UP1;` and fails at once, with nothing erased, unless the amp answers `UP1;`
+   (`E3` keyed or tuning, `E2` unknown bootloader, `?` older firmware, or no reply). Without it (default) the user
+   enters update mode at the amp. Then the bridge waits up to 5 min for the bootloader's `C` (CRC-16) or NAK
+   (8 bit checksum).
 3. The bridge sends 1024 byte blocks (the last one padded with 0x1A) and EOT, with up to 10 retries per block,
    then hands the port back to the CAT driver. Port setting changes saved meanwhile are applied afterwards.
 
@@ -115,15 +120,18 @@ Status (`GET /api/flash`, also pushed over the WebSocket):
 
 ```json
 {"state": "sending", "amp": 1, "image": {"name": "OpenXPA125B.xgf", "size": 61440},
- "blocks": 60, "acked": 21, "progress": 35, "retries": 0, "mode": "crc", "elapsed": 14, "error": null}
+ "blocks": 60, "acked": 21, "progress": 35, "retries": 0, "mode": "crc", "viaCat": true, "erased": true,
+ "elapsed": 14, "error": null}
 ```
 
-`state` is `idle`, `waiting` (for the bootloader), `sending`, `finishing` (EOT), `done` or `failed` (with
-`error`, also when cancelled). `image` is `null` when no file is stored.
+`state` is `idle`, `entering` (`UP1` sent), `waiting` (for the bootloader), `sending`, `finishing` (EOT),
+`done` or `failed` (with `error`, also when cancelled). `image` is `null` when no file is stored. `viaCat` tells
+whether `UP1` was used; `erased` is true once the amp accepted `UP1` or the bootloader answered: after a
+`failed` with `erased` the amp has no firmware and update mode must be entered by hand.
 
 ```sh
 curl -u admin:admin -F image=@OpenXPA125B.xgf http://openxpa.local/api/flash/image
-curl -u admin:admin -d '{"amp":1}' http://openxpa.local/api/flash/start
+curl -u admin:admin -d '{"amp":1,"enterUpdateMode":true}' http://openxpa.local/api/flash/start
 curl -u admin:admin http://openxpa.local/api/flash
 ```
 

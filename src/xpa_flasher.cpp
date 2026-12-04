@@ -17,16 +17,18 @@ static const uint8_t SOH = 0x01, STX = 0x02, EOT = 0x04, ACK = 0x06, NAK = 0x15,
 #define XM_EOT_TIMEOUT_MS 3000UL
 #define XM_MAX_RETRIES 10
 #define XM_C_QUIET_MS 50           // a 'C' must stand alone, not be part of text
+#define UP_REPLY_TIMEOUT_MS 1000   // reply to UP1 (the CAT driver's 150 ms plus margin)
 
 // The OpenXPA125B/vendor application lives at 0x08004000 up to the end of the
 // 512 KiB flash: 496 KiB at most.
 #define IMAGE_MAX (0x80000 - 0x4000)
 
-enum class St : uint8_t { Idle, Waiting, Sending, Eot, Done, Failed };
+enum class St : uint8_t { Idle, Entering, Waiting, Sending, Eot, Done, Failed };
 
 static const char *stateName(St s) {
   switch (s) {
     case St::Idle: return "idle";
+    case St::Entering: return "entering";
     case St::Waiting: return "waiting";
     case St::Sending: return "sending";
     case St::Eot: return "finishing";
@@ -61,11 +63,14 @@ static uint32_t lastRxAt = 0;
 static uint32_t lastTick = 0;     // seconds waited, for status updates
 static uint8_t lastRx = 0;
 static String error;
+static bool viaCat = false;      // update mode entered with UP1
+static bool erased = false;      // the amp's application is gone (UP1 accepted or bootloader answered)
+static String upReply;
 static uint32_t ver = 1;
 static uint8_t pkt[3 + XM_BLOCK + 2];
 
 uint32_t version() { return ver; }
-bool busy() { return state == St::Waiting || state == St::Sending || state == St::Eot; }
+bool busy() { return state == St::Entering || state == St::Waiting || state == St::Sending || state == St::Eot; }
 int activeAmp() { return busy() ? amp : -1; }
 
 static void changed() { ver++; }
@@ -234,7 +239,7 @@ static void sendEot() {
   sentAt = millis();
 }
 
-bool start(int a, String &err) {
+bool start(int a, bool enterUpdateMode, String &err) {
   if (busy()) {
     err = "a transfer is already running (amp " + String(amp + 1) + ")";
     return false;
@@ -269,15 +274,27 @@ bool start(int a, String &err) {
   error = "";
   startedAt = millis();
   endedAt = 0;
-  setState(St::Waiting);
-  Serial.printf("[flash] amp%d: waiting for the bootloader (%s, %u bytes, %u blocks)\n", a + 1,
-                imageName.c_str(), (unsigned)imageSize, (unsigned)blocks);
+  viaCat = enterUpdateMode;
+  erased = false;
+  upReply = "";
+  if (viaCat) {
+    // the CAT driver is paused, so nothing else is in flight on the line
+    uart->write((const uint8_t *)"UP1;", 4);
+    sentAt = millis();
+    setState(St::Entering);
+    Serial.printf("[flash] amp%d: UP1 sent (%s, %u bytes, %u blocks)\n", a + 1, imageName.c_str(),
+                  (unsigned)imageSize, (unsigned)blocks);
+  } else {
+    setState(St::Waiting);
+    Serial.printf("[flash] amp%d: waiting for the bootloader (%s, %u bytes, %u blocks)\n", a + 1,
+                  imageName.c_str(), (unsigned)imageSize, (unsigned)blocks);
+  }
   return true;
 }
 
 void cancel() {
   if (!busy()) return;
-  if (state != St::Waiting) sendCancel();
+  if (state != St::Waiting && state != St::Entering) sendCancel();
   finishTransfer(St::Failed, "cancelled");
 }
 
@@ -300,7 +317,7 @@ void loop() {
     lastRxAt = now;
 
     if (b == CAN) {
-      if (state != St::Waiting && ++canCount >= 2) {
+      if (state != St::Waiting && state != St::Entering && ++canCount >= 2) {
         finishTransfer(St::Failed, "cancelled by the amplifier (CAN)");
         return;
       }
@@ -309,6 +326,29 @@ void loop() {
     canCount = 0;
 
     switch (state) {
+      case St::Entering:
+        // CAT reply to UP1: "UP1;" or an error ("E3;", "E2;", "?;")
+        if (b == '\r' || b == '\n' || b == ' ') break;
+        upReply += (char)b;
+        if (b == ';') {
+          if (upReply == "UP1;") {
+            erased = true;
+            Serial.printf("[flash] amp%d: update mode entered, waiting for the bootloader\n", amp + 1);
+            setState(St::Waiting);
+            return;
+          }
+          String why = upReply == "E3;"   ? "the amplifier is keyed or tuning (E3), nothing was changed"
+                       : upReply == "E2;" ? "the amplifier refuses UP1: unknown bootloader version (E2), nothing was "
+                                            "changed. Enter update mode by hand (PA + BAND)"
+                       : upReply == "?;"  ? "the amplifier firmware does not know UP (needs OpenXPA125B 0.3.1), "
+                                            "nothing was changed. Enter update mode by hand (PA + BAND)"
+                                          : "unexpected reply to UP1: " + upReply + ", nothing was changed";
+          finishTransfer(St::Failed, why);
+          return;
+        }
+        if (upReply.length() > 16) upReply = "";
+        break;
+
       case St::Waiting:
         if (b == 'C' && !afterText) {
           cAt = now;  // confirmed once the line stays quiet
@@ -316,6 +356,7 @@ void loop() {
           useCrc = false;
           block = 1;
           setState(St::Sending);
+          erased = true;
           Serial.printf("[flash] amp%d: receiver ready (checksum), sending\n", amp + 1);
           sendBlock();
           return;
@@ -369,6 +410,10 @@ void loop() {
   }
 
   switch (state) {
+    case St::Entering:
+      if (now - sentAt > UP_REPLY_TIMEOUT_MS)
+        finishTransfer(St::Failed, "no reply to UP1 (amplifier off or not connected), nothing was changed");
+      break;
     case St::Waiting:
       // let the web page count the waiting time
       if ((now - stateSince) / 1000 != lastTick) {
@@ -380,10 +425,12 @@ void loop() {
         block = 1;
         cAt = 0;
         setState(St::Sending);
+        erased = true;
         Serial.printf("[flash] amp%d: receiver ready (CRC), sending\n", amp + 1);
         sendBlock();
       } else if (now - stateSince > XM_WAIT_START_MS) {
-        finishTransfer(St::Failed, "no answer from the bootloader (start it with PA + BAND + POWER, then PA)");
+        finishTransfer(St::Failed, viaCat ? "no answer from the bootloader after UP1"
+                                          : "no answer from the bootloader (start it with PA + BAND + POWER, then PA)");
       }
       break;
     case St::Sending:
@@ -429,7 +476,12 @@ void statusToJson(JsonObject o) {
   o["acked"] = acked;
   o["progress"] = blocks ? (int)(acked * 100 / blocks) : 0;
   o["retries"] = totalRetries;
-  if (state != St::Idle) o["mode"] = useCrc ? "crc" : "checksum";
+  if (state != St::Idle) {
+    o["mode"] = useCrc ? "crc" : "checksum";
+    o["viaCat"] = viaCat;
+    // the amp has no firmware now: after a failure it needs update mode by hand
+    o["erased"] = erased;
+  }
   if (startedAt) o["elapsed"] = ((endedAt && !busy() ? endedAt : millis()) - startedAt) / 1000;
   if (!error.isEmpty())
     o["error"] = error;

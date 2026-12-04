@@ -30,7 +30,7 @@ TRIP_MASK = 0x007B
 
 
 class Amp:
-    def __init__(self, name="OpenXPA125B", fw="0.2.8"):
+    def __init__(self, name="OpenXPA125B", fw="0.3.1"):
         self.lock = threading.RLock()
         self.ident, self.fw = name, fw
         self.power = 1
@@ -58,6 +58,8 @@ class Amp:
         self.backlight = 1   # BL
         self.fan_stuck = False
         self.boot = None     # Bootloader while in update mode
+        self.enter_boot = False  # UP1 accepted: start the bootloader after the reply
+        self.up_reply = "UP1;"   # 'up e2' / 'up old' simulate refusals
 
     # -- simulation -------------------------------------------------------
     def keyed(self):
@@ -204,6 +206,20 @@ class Amp:
                     return "E1;"
                 self.timeout = int(p)
                 return "TO%03d;" % self.timeout
+            if c == "UP":
+                if self.up_reply == "?;":
+                    return "?;"
+                if p == "":
+                    return "UP1;" if self.up_reply != "E2;" else "UP0;"
+                if p != "1":
+                    return "E1;"
+                if busy:
+                    return "E3;"
+                if self.up_reply != "UP1;":
+                    return self.up_reply
+                print("[emu] UP1: rebooting into the bootloader's update mode")
+                self.enter_boot = True
+                return "UP1;"
             if c == "BL":
                 return onoff("backlight", allow_busy=True)
             if c == "FP" and p == "":
@@ -327,7 +343,7 @@ class Bootloader:
             f.write(data)
         print("[boot] done: %d blocks, %d bytes (padding removed) -> %s, sha256 %s"
               % (self.expect - 1, len(data), self.out, hashlib.sha256(data).hexdigest()))
-        print("[boot] restarting the application")
+        print("[boot] starting the new firmware")
         self.amp.boot = None
         self.amp.no_answer = False
 
@@ -357,6 +373,10 @@ class Parser:
         if self.amp.no_answer:
             return
         self.reply(self.amp.handle(line), line)
+        if self.amp.enter_boot:
+            self.amp.enter_boot = False
+            self.amp.no_answer = True
+            self.amp.boot = Bootloader(self.amp, self.write, self.amp.fw_out)
 
     def reply(self, r, req=None):
         if self.amp.log and req:
@@ -372,6 +392,7 @@ HELP = """commands:
   temp <C>        heatsink temperature
   fault <hex>     force fault flags (e.g. 2 = high SWR), 'fault 0' clears
   fan stuck|ok    tacho reads 0 (fan blocked) / normal
+  up ok|e2|old    answer to UP1: enter update mode / refuse with E2 / old firmware (?;)
   boot [nak N] [checksum]
                   start the bootloader's XMODEM update (like PA+BAND+POWER, then PA);
                   'nak N' rejects every Nth block once, 'checksum' asks with NAK
@@ -403,6 +424,8 @@ def console(amp):
                 elif w[0] == "fault":
                     amp.forced_flags = int(w[1], 16)
                     amp.flags = amp.forced_flags
+                elif w[0] == "up":
+                    amp.up_reply = {"ok": "UP1;", "e2": "E2;", "old": "?;"}[w[1]]
                 elif w[0] == "fan":
                     amp.fan_stuck = w[1] == "stuck"
                 elif w[0] == "boot":

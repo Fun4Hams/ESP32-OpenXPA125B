@@ -296,7 +296,7 @@ static void handleApi(AsyncWebServerRequest *req) {
     bool ok;
     {
       AppLock l;
-      ok = flasher::start((body["amp"] | 0) - 1, err);
+      ok = flasher::start((body["amp"] | 0) - 1, body["enterUpdateMode"] | false, err);
       flasher::statusToJson(doc.to<JsonObject>());
     }
     if (!ok) doc["error"] = err;

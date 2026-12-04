@@ -96,7 +96,12 @@ ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
     <div class="form" style="margin-top:12px">
       <div><label for="xfAmp">Amplifier</label><select id="xfAmp"></select></div>
       <div><label for="xfFile">Update file (.xgf)</label><input type="file" id="xfFile" accept=".xgf"></div>
+      <label class="cb"><input type="checkbox" id="xfUp" checked>Enter update mode over CAT (<code>UP1</code>)</label>
     </div>
+    <div class="alert warn" style="display:block">Entering update mode <b>erases the amplifier's firmware</b> at once. From then on
+      the amplifier only works again after a successful firmware upload. If the upload fails, enter update mode again
+      <b>by hand</b>: switch the amplifier off, hold <b>PA</b> + <b>BAND</b> while switching it on, then press <b>PA</b> (UPDATE),
+      and start the transfer with <b>Start with stored file</b> (update mode over CAT unticked).</div>
     <div class="row2">
       <button class="btn" id="xfGo">Upload and start</button>
       <button class="btn sec" id="xfStart">Start with stored file</button>
@@ -107,15 +112,18 @@ ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
     <ol class="steps small">
       <li>Choose the amplifier and the <code>.xgf</code> update file, then <b>Upload and start</b>. The bridge keeps the file
         and stops CAT on that port until the transfer has ended.</li>
-      <li>At the amplifier: switch it off. Hold <b>PA</b> and <b>BAND</b>, press <b>POWER</b>, and release all keys when the
-        bootloader screen appears.</li>
-      <li>Press <b>PA</b> (UPDATE). The amplifier erases its firmware (about 3 s) and asks for the file: the transfer starts
-        by itself (XMODEM-1K, 115200 baud) and takes about a minute.</li>
-      <li>When it is done the amplifier restarts. Power-cycle it once; CAT starts again by itself.</li>
+      <li><b>Over CAT</b> (ticked, needs OpenXPA125B 0.3.1 or later): the bridge sends <code>UP1</code>. The amplifier shows
+        "Erasing Flash..", then "Waiting Connect..", and the transfer starts by itself. If the amplifier refuses
+        (keyed, tuning, older firmware, unknown bootloader), nothing is erased and the bridge says why.<br>
+        <b>By hand</b> (unticked): switch the amplifier off, hold <b>PA</b> and <b>BAND</b>, press <b>POWER</b>, release the keys
+        when the bootloader screen appears, then press <b>PA</b> (UPDATE). The bridge waits up to 5 minutes for it.</li>
+      <li>The transfer (XMODEM-1K, 115200 baud) takes about a minute. When it is complete the amplifier starts the new
+        firmware and CAT starts again by itself.</li>
     </ol>
-    <div class="small">Do not switch the amplifier off during the transfer. The vendor bootloader is never touched, so after a
-      failed or cancelled update simply start again at step 2. The file stays on the bridge, so further amplifiers can be
-      updated with <b>Start with stored file</b>. The bridge's own firmware update (System) discards the stored file.</div>
+    <div class="small">Do not switch the amplifier off during the transfer: without firmware the bootloader can hang with the
+      power latched on; then unplug the DC supply and enter update mode by hand. The vendor bootloader itself is never
+      touched. The file stays on the bridge, so further amplifiers can be updated with <b>Start with stored file</b>. The
+      bridge's own firmware update (System) discards the stored file.</div>
   </div>
 </section>
 
@@ -327,7 +335,7 @@ $("#catCmd").onkeydown=e=>{if(e.key==="Enter")catSend()};
 
 // ---- XPA125B firmware update (XMODEM-1K through the bridge)
 let flash={state:"idle",image:null}, xfUploading=false;
-const xfBusy=f=>["waiting","sending","finishing"].includes(f.state);
+const xfBusy=f=>["entering","waiting","sending","finishing"].includes(f.state);
 function renderFlash(f){
   if(f)flash=f;f=flash;
   const st=$("#xfStatus"),p=$("#xfProg"),busy=xfBusy(f);
@@ -335,18 +343,21 @@ function renderFlash(f){
   const a=`Amp ${f.amp}`;
   let t;
   if(xfUploading)t="Uploading the file to the bridge…";
-  else if(f.state==="waiting")t=`<b>${a}: waiting for the bootloader</b> (${f.elapsed||0} s). Start it at the amplifier: steps 2 and 3.`;
+  else if(f.state==="entering")t=`<b>${a}: sending UP1…</b>`;
+  else if(f.state==="waiting")t=f.viaCat?`<b>${a}: update mode entered</b>, the amplifier erases its firmware and asks for the file (${f.elapsed||0} s).`
+    :`<b>${a}: waiting for the bootloader</b> (${f.elapsed||0} s). Start update mode at the amplifier: PA + BAND + POWER, then PA.`;
   else if(f.state==="sending")t=`<b>${a}: sending</b> block ${f.acked} of ${f.blocks} (${f.progress} %)${f.retries?`, ${f.retries} retries`:""}.`;
   else if(f.state==="finishing")t=`<b>${a}: ending the transfer…</b>`;
-  else if(f.state==="done")t=`<b>${a}: update finished</b> in ${f.elapsed} s. Power-cycle the amplifier. ${img}`;
-  else if(f.state==="failed")t=`<b style="color:var(--bad)">${a}: ${esc(f.error||"failed")}</b>${f.acked?` (after ${f.acked} of ${f.blocks} blocks)`:""}. ${img}`;
+  else if(f.state==="done")t=`<b>${a}: update finished</b> in ${f.elapsed} s. The amplifier starts the new firmware. ${img}`;
+  else if(f.state==="failed")t=`<b style="color:var(--bad)">${a}: ${esc(f.error||"failed")}</b>${f.acked?` (after ${f.acked} of ${f.blocks} blocks)`:""}. `
+    +(f.erased?`<div class="alert bad" style="display:block">The amplifier's firmware is erased. Enter update mode by hand: switch it off, hold PA + BAND while switching it on, press PA (UPDATE), then untick "over CAT" and click Start with stored file.</div>`:"")+img;
   else t=img;
   st.innerHTML=t;
   if(!xfUploading)p.value=f.state==="done"?100:busy||f.state==="failed"?f.progress:0;
   $("#xfGo").disabled=busy||xfUploading;
   $("#xfStart").disabled=busy||xfUploading||!f.image;
   $("#xfCancel").disabled=!busy;
-  $("#xfAmp").disabled=busy;
+  $("#xfAmp").disabled=busy;$("#xfUp").disabled=busy;
 }
 async function xfApi(path,body){
   const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
@@ -357,7 +368,8 @@ async function xfApi(path,body){
 }
 async function xfStart(){
   const n=+$("#xfAmp").value;
-  try{await xfApi("/api/flash/start",{amp:n});toast(`Amp ${n}: waiting for the bootloader`)}
+  const up=$("#xfUp").checked;
+  try{await xfApi("/api/flash/start",{amp:n,enterUpdateMode:up});toast(up?`Amp ${n}: entering update mode`:`Amp ${n}: waiting for the bootloader`)}
   catch(e){toast("start failed: "+e.message,true)}
 }
 async function loadFlash(){try{renderFlash(await (await fetch("/api/flash",{cache:"no-store"})).json())}catch(e){}}
@@ -365,7 +377,7 @@ $("#xfGo").onclick=()=>{
   const f=$("#xfFile").files[0],n=+$("#xfAmp").value;
   if(!f){toast("choose the .xgf update file first",true);return}
   if(!/\.xgf$/i.test(f.name)&&!confirm(`${f.name} is not an .xgf file. Send it anyway?`))return;
-  if(!confirm(`Update amp ${n} with ${f.name} (${f.size} bytes)? CAT on this port stops until the transfer has ended.`))return;
+  if(!xfConfirm(n,f.name))return;
   const x=new XMLHttpRequest(),fd=new FormData(),p=$("#xfProg");
   fd.append("image",f,f.name);
   xfUploading=true;p.value=0;renderFlash();
@@ -378,7 +390,12 @@ $("#xfGo").onclick=()=>{
   x.onerror=()=>{xfUploading=false;renderFlash();toast("upload failed",true)};
   x.open("POST","/api/flash/image");x.send(fd);
 };
-$("#xfStart").onclick=()=>{const n=+$("#xfAmp").value;if(confirm(`Update amp ${n} with ${flash.image?flash.image.name:"the stored file"}? CAT on this port stops until the transfer has ended.`))xfStart()};
+function xfConfirm(n,name){
+  return confirm($("#xfUp").checked
+    ?`Update amp ${n} with ${name}?\n\nThe bridge sends UP1: the amplifier ERASES its firmware at once and only works again after a successful upload. If the upload fails, you have to enter update mode by hand (PA + BAND while switching on, then PA) and start again.`
+    :`Update amp ${n} with ${name}?\n\nCAT on this port stops. Then enter update mode at the amplifier (PA + BAND while switching on, then PA): this erases its firmware, so it only works again after a successful upload.`);
+}
+$("#xfStart").onclick=()=>{const n=+$("#xfAmp").value;if(xfConfirm(n,flash.image?flash.image.name:"the stored file"))xfStart()};
 $("#xfCancel").onclick=async()=>{try{await xfApi("/api/flash/cancel")}catch(e){toast("cancel failed: "+e.message,true)}};
 renderFlash();
 

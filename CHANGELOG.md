@@ -9,6 +9,8 @@
 * Amplifier firmware update: new **XPA firmware** tab and `/api/flash` API. The `.xgf` file is kept in the spare
   OTA partition and sent to the amp's bootloader with XMODEM-1K over the CAT port, with progress on the web page.
   The CAT driver pauses that port meanwhile; port setting changes wait until the transfer has ended.
+  The bridge enters the amp's update mode with `UP1` (CAT protocol 0.3.1, optional: by hand with PA + BAND works
+  too). The page warns that this erases the amp's firmware, and after a failed upload says to enter update mode by hand.
 * Emulator: `FP`, `FR`, `BL`, `fan stuck|ok`, and the bootloader's XMODEM-1K receiver (`boot`, `--boot`, `--fw-out`).
 
 ## 0.1.6

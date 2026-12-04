@@ -47,13 +47,15 @@ prints every command. While it runs, type on its console:
 | `fault <hex>` | force fault flags, `fault 0` clears |
 | `fan stuck` / `fan ok` | fan tacho reads 0 although the PWM runs / normal |
 | `boot [nak N] [checksum]` | start the bootloader's XMODEM-1K update mode (like PA + BAND + POWER, then PA) |
+| `up ok` / `up e2` / `up old` | answer to `UP1`: enter update mode (default) / refuse with `E2` / old firmware (`?;`) |
 | `off` / `on` | stop / resume answering (amp switched off or unplugged) |
 | `state` | show the simulated state |
 
 Fan: PWM 0 below 35 °C, rising to 100 % at 60 °C, at least 35 % while keyed; RPM = 3.6 × duty in 0.1 %.
 
-**Amplifier firmware update:** type `boot` (or start with `--boot`). The emulator stops answering CAT, "erases" for
-3 s and then asks for the file with `C` once a second, like the bootloader. Start the update on the bridge's
+**Amplifier firmware update:** the emulator answers `UP1` like OpenXPA125B 0.3.1 (`E3` while keyed or tuning) and
+then switches to the bootloader; for the manual way type `boot` (or start with `--boot`). The emulator stops answering
+CAT, "erases" for 3 s and then asks for the file with `C` once a second, like the bootloader. Start the update on the bridge's
 *XPA firmware* tab with any test file (a multiple of 16 bytes, e.g. `head -c 65536 /dev/urandom > test.xgf`).
 At EOT the emulator writes what it received to `--fw-out` (default `xpa_received.xgf`, padding removed) and prints
 its SHA-256, so it can be compared with `shasum -a 256 test.xgf`. `boot nak 20` rejects every 20th block once

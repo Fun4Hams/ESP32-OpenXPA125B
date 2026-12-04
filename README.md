@@ -9,7 +9,7 @@ WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/a
 update over the network for the bridge and for the amplifiers (XMODEM-1K to the XPA125B bootloader),
 and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
 Not yet tested with a real amplifier: fan readout and LCD backlight (`FP`, `FR`, `BL`, need OpenXPA125B 0.2.8)
-and the XMODEM update (tested against the emulator's bootloader only).
+and the XMODEM update with `UP1` (tested against the emulator's bootloader only).
 Tested with two amplifiers on an ESP32 DevKit: CAT on both ports, web page, REST, WebSocket, MQTT
 set/get and network TX (TX1 held past the amp's timeout, TX0 releases) into a dummy load. Not yet
 tested on hardware: the Olimex ESP32-POE and ESP32-S3 targets (they build) and Home Assistant discovery.
@@ -42,13 +42,20 @@ The XPA125B's vendor bootloader takes update files (`.xgf`, stock or OpenXPA125B
 XMODEM-1K at 115200 8N1, so the bridge can update every amp it is connected to:
 
 1. **XPA firmware** tab: choose the amp and the `.xgf` file, *Upload and start*. The bridge keeps the file in its
-   spare OTA partition (up to 496 KiB), stops CAT on that port and waits up to 5 minutes for the bootloader.
-2. At the amp: switch off, hold **PA** and **BAND**, press **POWER**, release when the bootloader screen shows.
-3. Press **PA** (UPDATE). The amp erases its firmware and asks for the file with `C`; the bridge sends it in
-   1024 byte blocks with CRC-16 (8 bit checksum if the receiver asks with NAK) and ends with EOT.
-4. The amp restarts; power-cycle it. CAT on the port starts again by itself.
+   spare OTA partition (up to 496 KiB) and stops CAT on that port.
+2. With *Enter update mode over CAT* ticked (OpenXPA125B 0.3.1 or later) the bridge sends `UP1`: the amp jumps into
+   the bootloader's update mode. If it refuses (`E3` keyed or tuning, `E2` unknown bootloader, `?` older firmware),
+   nothing is erased and the page says why. Unticked, enter update mode at the amp: switch off, hold **PA** and
+   **BAND**, press **POWER**, then **PA** (UPDATE); the bridge waits up to 5 minutes.
+3. The bootloader erases the firmware and asks for the file with `C`; the bridge sends it in 1024 byte blocks with
+   CRC-16 (8 bit checksum if the receiver asks with NAK) and ends with EOT. The amp then starts the new firmware
+   and CAT on the port starts again by itself.
 
-The bootloader is never changed, so a failed or cancelled update can always be repeated from step 2.
+**Entering update mode erases the amplifier's firmware**, whichever way: it only works again after a successful
+upload. The web page asks before it starts. If the upload fails, enter update mode again **by hand** (PA + BAND
+while switching on, then PA) and send the file again with *Start with stored file*. If the amp is switched off
+without firmware, the bootloader can hang with the power latched on: unplug the DC supply first. The bootloader
+itself is never changed.
 The bridge refuses a plain `firmware.bin` (it must be the encrypted `.xgf`). The stored file is dropped when
 the bridge's own firmware is updated, since that uses the same partition. REST: `/api/flash` (see the API docs).
 

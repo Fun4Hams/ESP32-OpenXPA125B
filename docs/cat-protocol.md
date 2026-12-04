@@ -33,7 +33,8 @@ Settings changed over CAT are stored in the EEPROM exactly like a key press, in 
 | Cmd | Set | Read reply | Meaning |
 |---|---|---|---|
 | `ID` | | `IDOpenXPA125B;` | identify |
-| `FV` | | `FV0.2.8;` | firmware version |
+| `FV` | | `FV0.3.1;` | firmware version |
+| `UP` | `UP1` | `UP1;` | **firmware update.** `UP1` reboots straight into the vendor bootloader's update mode, as if PA + BAND were held at power-on and UPDATE pressed: the application is erased and the bootloader waits for the `.xgf` over XMODEM-1K at 115200 on this jack. The reply `UP1;` is sent first; after that the jack talks to the bootloader, not CAT. `E3;` while keyed (rear PTT or `TX1`) or tuning; `E2;` if the bootloader is not the known V1.0.00 (checked by CRC-32). Read: `UP1;` supported, `UP0;` not. See the note below. |
 | `PS` | `PS0` | `PS1;` | power. `PS0` replies `PS0;`, then shuts down like the power key (PA off, 1 s, PWR_EN released). The unit cannot be switched on over CAT. |
 | `OP` | `OP0`/`OP1` | `OP1;` | PA setting off/on (the "PA" key). With 1 the PA is switched in on the next PTT. |
 | `PE` | | `PE1;` | PA really in line right now (PA_PEN driven) |
@@ -84,3 +85,21 @@ limits where the stock display highlights a value.
 
 0 PA0 (n.c.), 1 BAND_VOLT, 2 PIN_FWD, 3 PIN_REV, 4 PA_ISEN, 5 PA6 (n.c.), 6 PA7 (n.c.),
 7 PA_TEMP, 8 PO_REV, 9 PO_FWD, 10 ATU_G, 11 VOLT_IN. VREF+ is 3.000 V, so one count is 0.732 mV.
+
+### Firmware update over CAT (`UP1`)
+
+1. Send `UP1;` and wait for `UP1;`. The display shows "Erasing Flash..", then "Waiting Connect..".
+2. Send the `.xgf` with XMODEM-1K (115200 8N1), exactly as in the vendor update procedure.
+3. The bootloader starts the new firmware when the transfer is complete.
+
+The application is erased as soon as the bootloader takes over, so the unit needs a successful
+upload, just like a normal vendor update. If it is switched off before that, the bootloader finds no
+application and hangs with the power latched on: unplug the DC supply, then do the normal update
+(hold PA + BAND while switching on, press PA = UPDATE).
+
+How it works: the bootloader has no software trigger (it only checks the keys at power-on), so
+OpenXPA125B writes a marker to RAM above its own 32 KiB, puts its peripherals back to the reset state and
+starts the bootloader from its reset vector. There is no hardware reset, because that would let the power
+hold (PWR_EN) float and switch the unit off. The bootloader boots normally and
+starts OpenXPA125B, whose reset code finds the marker before touching any RAM and continues in the
+bootloader's own update routine. Details in `src/bootjump.c`.

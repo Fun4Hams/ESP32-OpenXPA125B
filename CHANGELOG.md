@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.7
+* CAT protocol 0.2.8: fan PWM (`FP`) and fan tacho (`FR`) are polled every second and shown on the web page
+  (`fan` in the state: duty in %, raw compare value, RPM, tacho pulses per second); LCD backlight (`BL`) as
+  set field `backlight` (REST, WebSocket, MQTT `set/backlight`) and a button on the web page. Home Assistant
+  discovery adds fan PWM and fan speed sensors and a backlight switch. Older amp firmware that answers `?;`
+  is simply not polled for these.
+* Amplifier firmware update: new **XPA firmware** tab and `/api/flash` API. The `.xgf` file is kept in the spare
+  OTA partition and sent to the amp's bootloader with XMODEM-1K over the CAT port, with progress on the web page.
+  The CAT driver pauses that port meanwhile; port setting changes wait until the transfer has ended.
+* Emulator: `FP`, `FR`, `BL`, `fan stuck|ok`, and the bootloader's XMODEM-1K receiver (`boot`, `--boot`, `--fw-out`).
+
 ## 0.1.6
 * WiFi: scan all channels and join the strongest access point for the SSID (also on reconnect).
 * WiFi: reconnect restarts the station in two steps (disconnect, begin 1 s later), so a retry no longer

@@ -75,6 +75,8 @@ bool CatPort::begin(int uart, int rxPin, int txPin, uint16_t pollMs) {
   Serial.printf("[cat%u] starting UART%d rx %d tx %d ...\n", index_ + 1, uart, rxPin, txPin);
   Serial.flush();
   s->setRxBufferSize(256);
+  // room for a whole XMODEM-1K block, so the flasher never blocks loop()
+  s->setTxBufferSize(1100);
   s->begin(CAT_BAUD, SERIAL_8N1, rxPin, txPin);
   if (s->baudRate() == 0) {
     Serial.printf("[cat%u] UART%d failed to start\n", index_ + 1, uart);
@@ -84,8 +86,10 @@ bool CatPort::begin(int uart, int rxPin, int txPin, uint16_t pollMs) {
   serial_ = s;
   state_ = AmpState();
   busy_ = false;
+  paused_ = false;
   missed_ = 0;
   needInfo_ = true;
+  unsupported_ = 0;
   lastProbe_ = millis() - POLL_OFFLINE_MS;
   Serial.printf("[cat%u] UART%d running at %lu baud, poll %u ms\n", index_ + 1, uart,
                 (unsigned long)s->baudRate(), pollMs_);
@@ -105,9 +109,38 @@ void CatPort::end() {
   }
   pollQ_.clear();
   txHold_ = false;
+  paused_ = false;
   bool wasOnline = state_.online;
   state_ = AmpState();
   if (wasOnline) notify(CH_ONLINE);
+}
+
+void CatPort::pause() {
+  if (!serial_ || paused_) return;
+  if (busy_) finish(CatStatus::Disabled, "");
+  while (!queue_.empty()) {
+    Pending p = queue_.front();
+    queue_.pop_front();
+    if (p.cb) p.cb({CatStatus::Disabled, p.cmd, "", ""});
+  }
+  pollQ_.clear();
+  txHold_ = false;
+  paused_ = true;
+  if (state_.online) setOnline(false);
+  rxLine_ = "";
+  notify(CH_ONLINE);
+  Serial.printf("[cat%u] paused, UART handed over\n", index_ + 1);
+}
+
+void CatPort::resume() {
+  if (!serial_ || !paused_) return;
+  while (serial_->available()) serial_->read();
+  paused_ = false;
+  missed_ = 0;
+  rxLine_ = "";
+  lastProbe_ = millis() - POLL_OFFLINE_MS;
+  notify(CH_ONLINE);
+  Serial.printf("[cat%u] resumed\n", index_ + 1);
 }
 
 bool CatPort::send(const String &raw, CatCallback cb, bool urgent) {
@@ -124,7 +157,7 @@ bool CatPort::send(const String &raw, CatCallback cb, bool urgent) {
     if (cb) cb({st, cmd, "", ""});
     return false;
   };
-  if (!serial_) return fail(CatStatus::Disabled);
+  if (!serial_ || paused_) return fail(CatStatus::Disabled);
   // two letters, optional parameter, exactly one ';' at the end, max 32 chars
   if (cmd.length() < 3 || cmd.length() > 32 || !isAlpha(cmd[0]) || !isAlpha(cmd[1]) ||
       cmd.indexOf(';') != (int)cmd.length() - 1)
@@ -189,6 +222,11 @@ void CatPort::schedulePolls() {
     add("PE;");
     if (state_.tuneState == 2) add("TU;");
   }
+  if (now - lastFan_ >= POLL_FAN_MS) {
+    lastFan_ = now;
+    if (!(unsupported_ & 1)) add("FP;");
+    if (!(unsupported_ & 2)) add("FR;");
+  }
   if (now - lastSlow_ >= POLL_SLOW_MS) {
     lastSlow_ = now;
     add("PS;");
@@ -197,6 +235,7 @@ void CatPort::schedulePolls() {
     add("BM;");
     add("BN;");
     add("TO;");
+    if (!(unsupported_ & 4)) add("BL;");
     add("TX;");
     add("TU;");
     add("TR;");
@@ -244,6 +283,13 @@ void CatPort::finish(CatStatus st, const String &reply) {
     if (!state_.online) setOnline(true);
   }
 
+  // Older OpenXPA125B firmware does not know FP, FR and BL: stop polling them
+  if (st == CatStatus::Error && p.poll && reply == "?;") {
+    if (p.cmd == "FP;") unsupported_ |= 1;
+    else if (p.cmd == "FR;") unsupported_ |= 2;
+    else if (p.cmd == "BL;") unsupported_ |= 4;
+  }
+
   CatResult r{st, p.cmd, reply, ""};
   if (st == CatStatus::Ok) {
     r.value = reply.substring(2, reply.length() - 1);
@@ -256,6 +302,7 @@ void CatPort::setOnline(bool on) {
   if (on) {
     state_.online = true;
     needInfo_ = true;
+    unsupported_ = 0;
     Serial.printf("[cat%u] amplifier online\n", index_ + 1);
   } else {
     state_.clearValues();
@@ -304,6 +351,23 @@ void CatPort::parseReply(const String &reply, bool) {
   else if (c == "BM") set8(state_.bandMode, n, CH_SETTINGS);
   else if (c == "BN") set8(state_.band, n, CH_SETTINGS);
   else if (c == "TO") { if (state_.txTimeout != n) { state_.txTimeout = n; ch |= CH_SETTINGS; } }
+  else if (c == "BL") set8(state_.backlight, n, CH_SETTINGS);
+  else if (c == "FP") {
+    // FP<duty 0.1 %>,<ccr>
+    int32_t f[2];
+    if (parseList(v, f, 2) == 2) {
+      set32(state_.fanDuty, f[0], CH_FAN);
+      set32(state_.fanCcr, f[1], CH_FAN);
+    }
+  }
+  else if (c == "FR") {
+    // FR<rpm>,<pulses per second x10>
+    int32_t f[2];
+    if (parseList(v, f, 2) == 2) {
+      set32(state_.fanRpm, f[0], CH_FAN);
+      set32(state_.fanPulses, f[1], CH_FAN);
+    }
+  }
   else if (c == "PE") set8(state_.paInLine, n, CH_STATUS);
   else if (c == "PT") set8(state_.ptt, n, CH_STATUS);
   else if (c == "TX") set8(state_.catTx, n, CH_STATUS);
@@ -355,6 +419,10 @@ void CatPort::parseReply(const String &reply, bool) {
 
 void CatPort::loop() {
   if (!serial_) return;
+  if (paused_) {
+    flushChanges();
+    return;
+  }
 
   while (serial_->available()) {
     char ch = (char)serial_->read();
@@ -375,6 +443,10 @@ void CatPort::loop() {
   schedulePolls();
   if (!busy_) startNext();
 
+  flushChanges();
+}
+
+void CatPort::flushChanges() {
   if (pendingChanges_ && changeCb_) {
     uint32_t c = pendingChanges_;
     pendingChanges_ = 0;

@@ -14,6 +14,7 @@
 #include "net_manager.h"
 #include "settings.h"
 #include "web_index.h"
+#include "xpa_flasher.h"
 
 namespace webapi {
 
@@ -286,6 +287,25 @@ static void handleApi(AsyncWebServerRequest *req) {
     settings.toJson(doc["config"].to<JsonObject>(), false);
     doc["rebootRequired"] = netChanged;
     sendJson(req, 200, doc);
+  } else if (url == "/api/flash" && m == HTTP_GET) {
+    AppLock l;
+    flasher::statusToJson(doc.to<JsonObject>());
+    sendJson(req, 200, doc);
+  } else if (url == "/api/flash/start" && m == HTTP_POST) {
+    String err;
+    bool ok;
+    {
+      AppLock l;
+      ok = flasher::start((body["amp"] | 0) - 1, err);
+      flasher::statusToJson(doc.to<JsonObject>());
+    }
+    if (!ok) doc["error"] = err;
+    sendJson(req, ok ? 200 : 409, doc);
+  } else if (url == "/api/flash/cancel" && m == HTTP_POST) {
+    AppLock l;
+    flasher::cancel();
+    flasher::statusToJson(doc.to<JsonObject>());
+    sendJson(req, 200, doc);
   } else if (url == "/api/reboot" && m == HTTP_POST) {
     doc["rebooting"] = true;
     sendJson(req, 200, doc);
@@ -335,6 +355,8 @@ static void wsSendState(AsyncWebSocketClient *client, int i) {
   else
     ws.textAll(out);
 }
+
+static void wsSendFlash(AsyncWebSocketClient *client);
 
 static void wsReply(uint32_t clientId, JsonDocument &doc) {
   String out;
@@ -438,6 +460,7 @@ static void onWsEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventTy
     serializeJson(doc, out);
     client->text(out);
     for (int i = 0; i < XPA_MAX_AMPS; i++) wsSendState(client, i);
+    wsSendFlash(client);
   } else if (type == WS_EVT_DISCONNECT) {
     AppLock l;
     auto it = wsTxOwners.find(client->id());
@@ -474,6 +497,11 @@ static void handleUpload(AsyncWebServerRequest *req, const String &filename, siz
       otaError = "not authorized";
       return;
     }
+    if (flasher::busy()) {
+      otaError = "a firmware transfer to an amplifier is running";
+      return;
+    }
+    flasher::invalidateImage();  // Update writes the same partition
     Serial.printf("[ota] receiving %s\n", filename.c_str());
     {
       // never stay keyed over CAT while the firmware is replaced
@@ -500,6 +528,44 @@ static void handleUpload(AsyncWebServerRequest *req, const String &filename, siz
       otaError = String("end: ") + Update.errorString();
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// XPA125B update image
+
+static bool xpaImageOk = false;
+static String xpaImageError;
+
+static void handleXpaImage(AsyncWebServerRequest *req, const String &filename, size_t index, uint8_t *data,
+                           size_t len, bool final) {
+  if (index == 0) {
+    xpaImageOk = false;
+    xpaImageError = "";
+    if (!req->authenticate(settings.adminUser.c_str(), settings.adminPass.c_str())) {
+      xpaImageError = "not authorized";
+      return;
+    }
+    if (!flasher::uploadBegin(xpaImageError)) return;
+    Serial.printf("[flash] receiving %s\n", filename.c_str());
+  }
+  if (!xpaImageError.isEmpty()) return;
+  if (len && !flasher::uploadWrite(index, data, len, xpaImageError)) return;
+  if (final) xpaImageOk = flasher::uploadEnd(filename, index + len, xpaImageError);
+}
+
+static void wsSendFlash(AsyncWebSocketClient *client) {
+  JsonDocument doc;
+  doc["type"] = "flash";
+  {
+    AppLock l;
+    flasher::statusToJson(doc["flash"].to<JsonObject>());
+  }
+  String out;
+  serializeJson(doc, out);
+  if (client)
+    client->text(out);
+  else
+    ws.textAll(out);
 }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +609,26 @@ void begin() {
       },
       handleUpload);
 
+  // XPA125B update image (.xgf): multipart upload, kept for /api/flash/start
+  server.on(
+      "/api/flash/image", HTTP_POST,
+      [](AsyncWebServerRequest *req) {
+        if (!checkAuth(req)) return;
+        JsonDocument doc;
+        if (!xpaImageOk) {
+          doc["error"] = xpaImageError.isEmpty() ? String("no file received") : xpaImageError;
+          sendJson(req, 400, doc);
+          return;
+        }
+        doc["ok"] = true;
+        {
+          AppLock l;
+          flasher::statusToJson(doc["flash"].to<JsonObject>());
+        }
+        sendJson(req, 200, doc);
+      },
+      handleXpaImage);
+
   // Everything else under /api. Registered after /api/update on purpose: the
   // library matches "/api" as a prefix of "/api/...", and the first matching
   // handler wins, so registering it first swallowed the firmware upload.
@@ -574,7 +660,8 @@ void loop() {
     ws.cleanupClients();
   }
 
-  if (reinitAmps.exchange(false)) {
+  // new port settings wait until a firmware transfer to an amp has ended
+  if (!flasher::busy() && reinitAmps.exchange(false)) {
     AppLock l;
     amps.begin();
   }
@@ -589,11 +676,19 @@ void loop() {
     for (int i = 0; i < XPA_MAX_AMPS; i++) dirty[i] = 0;
     return;
   }
+  // firmware transfer progress, at most 4 times a second
+  static uint32_t flashVer = 0, flashPush = 0;
+  uint32_t fv = flasher::version();
+  if (fv != flashVer && now - flashPush >= 250 && ws.availableForWriteAll()) {
+    flashVer = fv;
+    flashPush = now;
+    wsSendFlash(nullptr);
+  }
   for (int i = 0; i < XPA_MAX_AMPS; i++) {
     uint32_t d = dirty[i];
     if (!d) continue;
-    // anything but meters goes out at once, meters at most every 200 ms
-    bool urgent = d & ~CH_METERS;
+    // anything but meters and fan goes out at once, those at most every 200 ms
+    bool urgent = d & ~(CH_METERS | CH_FAN);
     if (!urgent && now - lastPush[i] < WS_METER_INTERVAL_MS) continue;
     if (!ws.availableForWriteAll()) continue;
     dirty[i] = 0;

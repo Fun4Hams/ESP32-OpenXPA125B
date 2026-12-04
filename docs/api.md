@@ -10,17 +10,25 @@ Amplifiers are numbered from 1. Values are in physical units; `null` means not k
 ```json
 {
   "amp": 1, "name": "XPA125B #1", "enabled": true, "online": true,
-  "id": "OpenXPA125B", "fw": "0.2.7",
+  "flashing": false,
+  "id": "OpenXPA125B", "fw": "0.2.8",
   "power": true, "pa": true, "paInLine": false, "atu": true,
   "bandMode": "AUTO", "band": "20m", "bandIndex": 5,
-  "ptt": false, "catTx": false, "txHold": false, "txTimeout": 10,
+  "ptt": false, "catTx": false, "txHold": false, "txTimeout": 10, "backlight": true,
   "flags": 0, "faults": [], "trip": false, "warning": false,
   "tune": {"state": "ok", "metric": 412, "word": "01A2B3"},
   "meters": {"powerIn": 4.2, "powerOut": 98.5, "swrIn": 1.05, "swrOut": 1.21,
              "temp": 38.5, "current": 15.2, "voltage": 13.62, "alc": 2730},
+  "fan": {"duty": 35.0, "pwm": 1750, "rpm": 2100, "tacho": 70.0},
   "stats": {"replies": 1234, "timeouts": 0, "lastSeenMs": 120}
 }
 ```
+
+`fan` comes from `FP` and `FR`: `duty` is the fan PWM in %, `pwm` the raw compare value (0…5000), `rpm` the
+speed from the tacho (2 pulses per revolution) and `tacho` the tacho pulses per second. `rpm` 0 with a
+`duty` above 0 means the fan is blocked or its tacho is not connected. `backlight` is the LCD backlight
+(`BL`). Amps with OpenXPA125B older than 0.2.8 do not know these commands: the values stay `null`.
+`flashing` is true while the port is used for a firmware update of this amp (it is then offline for CAT).
 
 `trip` is set when one of the protection flags (bits 0, 1, 3, 4, 5, 6 of `ST`) is set,
 `warning` for high power or over temperature. `tune.state` is `none`, `ok`, `running`, `failed`
@@ -38,6 +46,7 @@ amp in this order:
 | `pa` | `true` / `false` (also 1/0, "ON"/"OFF") | `OP1` / `OP0` |
 | `atu` | `true` / `false` | `AT1` / `AT0` |
 | `txTimeout` | 1…600 s | `TOn` |
+| `backlight` | `true` / `false` | `BL1` / `BL0` (LCD backlight, stored in the amp) |
 | `tune` | `true` | `TU1` (needs a carrier < 10 W) |
 | `tx` | `true` / `false` | `TX1` / `TX0` (see below) |
 | `power` | `false` | `PS0` (switches the amp off; it cannot be switched on over CAT) |
@@ -71,7 +80,11 @@ sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `T
 | GET | `/api/config` | | configuration (passwords empty) |
 | PUT | `/api/config` | partial configuration | saved; amps and MQTT are restarted at once, `rebootRequired` for network changes |
 | POST | `/api/reboot` | | |
-| POST | `/api/update` | multipart form with `firmware.bin` | installs the firmware and reboots; any network TX is released first |
+| POST | `/api/update` | multipart form with `firmware.bin` | installs the bridge firmware and reboots; any network TX is released first |
+| POST | `/api/flash/image` | multipart form with the amp's `.xgf` file | stores it on the bridge: `{"ok", "flash"}` |
+| GET | `/api/flash` | | amplifier firmware update status, see below |
+| POST | `/api/flash/start` | `{"amp": 1}` | starts the update of that amp with the stored file; 409 if not possible |
+| POST | `/api/flash/cancel` | | cancels a running update |
 
 Each result is `{"cmd": "OP1;", "status": "ok|error|timeout|queue_full|disabled|rejected", "reply": "OP1;", "error": "..."}`.
 
@@ -85,15 +98,45 @@ curl -u admin:admin -X POST -d '{"pa":true,"atu":true}' http://openxpa.local/api
 curl -u admin:admin -X POST -d '{"cmd":"MT;"}' http://openxpa.local/api/amps/1/cat
 ```
 
+## Amplifier firmware update
+
+The XPA125B's bootloader receives `.xgf` files with XMODEM-1K on the CAT jack (115200 8N1). It has to be
+started at the amp (switch on with PA and BAND held, then PA = UPDATE), so the flow is:
+
+1. `POST /api/flash/image` with the file (multipart). It is kept in the bridge's spare OTA partition
+   (max 496 KiB) until another file is uploaded or the bridge's own firmware is updated. A plain
+   `firmware.bin` (unencrypted vector table) and sizes that are not a multiple of 16 are refused.
+2. `POST /api/flash/start` `{"amp": n}`: the CAT driver of that port pauses and the bridge waits up to 5 min
+   for the bootloader's `C` (CRC-16) or NAK (8 bit checksum).
+3. The bridge sends 1024 byte blocks (the last one padded with 0x1A) and EOT, with up to 10 retries per block,
+   then hands the port back to the CAT driver. Port setting changes saved meanwhile are applied afterwards.
+
+Status (`GET /api/flash`, also pushed over the WebSocket):
+
+```json
+{"state": "sending", "amp": 1, "image": {"name": "OpenXPA125B.xgf", "size": 61440},
+ "blocks": 60, "acked": 21, "progress": 35, "retries": 0, "mode": "crc", "elapsed": 14, "error": null}
+```
+
+`state` is `idle`, `waiting` (for the bootloader), `sending`, `finishing` (EOT), `done` or `failed` (with
+`error`, also when cancelled). `image` is `null` when no file is stored.
+
+```sh
+curl -u admin:admin -F image=@OpenXPA125B.xgf http://openxpa.local/api/flash/image
+curl -u admin:admin -d '{"amp":1}' http://openxpa.local/api/flash/start
+curl -u admin:admin http://openxpa.local/api/flash
+```
+
 ## WebSocket `/ws`
 
 Login: browsers do not send basic auth on the WebSocket handshake, so get a token with
 `GET /api/wstoken` (basic auth) and connect to `/ws?token=<token>`. The token changes at every reboot.
 Clients that send an `Authorization: Basic ...` header on the handshake are accepted too.
 
-On connect the server sends `{"type":"info", ...}` and one `{"type":"state","amp":n,"state":{...}}`
-per amp. After that a state message is sent whenever something changes (meters at most every
-200 ms per amp, everything else at once).
+On connect the server sends `{"type":"info", ...}`, one `{"type":"state","amp":n,"state":{...}}`
+per amp and `{"type":"flash","flash":{...}}` (amplifier firmware update status). After that a state message
+is sent whenever something changes (meters and fan at most every 200 ms per amp, everything else at once),
+and a flash message at most 4 times a second while the update status changes.
 
 Requests (the `id` is echoed in the answer):
 
@@ -118,7 +161,7 @@ Configure under `mqtt` in `/api/config` (`enabled`, `host`, `port`, `user`, `pas
 | `base/ampN/availability` | out, retained | `online` / `offline`: amp answers on CAT |
 | `base/ampN/state` | out, retained | state JSON; meters at most once a second |
 | `base/ampN/set` | in | set fields as JSON, e.g. `{"pa":true}` |
-| `base/ampN/set/<field>` | in | one field as text: `set/pa` `ON`, `set/band` `20m`, `set/bandMode` `AUTO`, `set/tune` `ON`, `set/power` `OFF` |
+| `base/ampN/set/<field>` | in | one field as text: `set/pa` `ON`, `set/band` `20m`, `set/bandMode` `AUTO`, `set/tune` `ON`, `set/backlight` `OFF`, `set/power` `OFF` |
 | `base/ampN/result` | out | results of set commands, or `{"ok":false,"error":...}` |
 | `base/ampN/tx` | in | `ON` = TX1 (held until `OFF`), `OFF` = TX0 |
 | `base/ampN/cat` | in | raw CAT command; answer on `base/ampN/cat/reply` |
@@ -132,7 +175,7 @@ retained message); the serial console logs `ignoring retained command`.
 
 With `mqtt.haDiscovery` set, each enabled amp appears as a device (prefix `mqtt.haPrefix`,
 default `homeassistant`): sensors for output/input power, SWR, temperature, current, voltage,
-ALC, tune result and faults; binary sensors for keyed, PA in line, protection trip and warning;
-switches for PA and ATU; selects for band and band mode; a number for the CAT TX timeout; and
-buttons for tune and power off. Network TX is deliberately not exposed in Home Assistant.
+fan PWM, fan speed, ALC, tune result and faults; binary sensors for keyed, PA in line, protection trip and
+warning; switches for PA, ATU and LCD backlight; selects for band and band mode; a number for the CAT TX timeout; and
+buttons for tune and power off. Network TX and the amplifier firmware update are deliberately not exposed in Home Assistant or MQTT.
 Switching discovery off removes the entities again.

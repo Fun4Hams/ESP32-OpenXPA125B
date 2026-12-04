@@ -4,9 +4,12 @@ Network bridge for the OpenXPA125B CAT protocol (Xiegu XPA125B amplifier).
 One ESP32 talks to up to 2 amplifiers (3 on ESP32-S3) over their CAT jacks (115200 8N1) and
 makes them available over IP.
 
-**Status: 0.1.6.** CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
+**Status: 0.1.7.** CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
 WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/api.md)), firmware
-update over the network, and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
+update over the network for the bridge and for the amplifiers (XMODEM-1K to the XPA125B bootloader),
+and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
+Not yet tested with a real amplifier: fan readout and LCD backlight (`FP`, `FR`, `BL`, need OpenXPA125B 0.2.8)
+and the XMODEM update (tested against the emulator's bootloader only).
 Tested with two amplifiers on an ESP32 DevKit: CAT on both ports, web page, REST, WebSocket, MQTT
 set/get and network TX (TX1 held past the amp's timeout, TX0 releases) into a dummy load. Not yet
 tested on hardware: the Olimex ESP32-POE and ESP32-S3 targets (they build) and Home Assistant discovery.
@@ -16,13 +19,15 @@ Use network keying only with a setup you can watch: the bridge keeps the amplifi
 
 Open `http://openxpa.local/` (or the IP) and log in. Tabs:
 
-* **Amplifiers:** live meters, faults and controls for each amp (PA, ATU, AUTO/MANUAL, band, tune,
-  CAT TX timeout, power off) and a *Hold to transmit* button when network TX is allowed. The page sends
+* **Amplifiers:** live meters, fan PWM and speed, faults and controls for each amp (PA, ATU, AUTO/MANUAL,
+  band, tune, CAT TX timeout, LCD backlight, power off) and a *Hold to transmit* button when network TX is allowed. The page sends
   `TX1` when the button is pressed (the bridge keeps the amp keyed) and `TX0` when it is released or
   the page loses focus; if the page disconnects, the bridge sends `TX0` itself.
 * **CAT console:** raw CAT commands to any amp.
+* **XPA firmware:** update an amplifier's firmware with an `.xgf` file. The file is uploaded to the bridge,
+  which then sends it to the amp's bootloader with XMODEM-1K over the CAT port (see below).
 * **Settings:** network, login, network TX on/off, MQTT and Home Assistant discovery, pins of every port.
-* **System:** status, firmware update over the network (upload `firmware.bin`), reboot.
+* **System:** status, update of the bridge's own firmware (upload `firmware.bin`), reboot.
 
 The page is `web/index.html`. `scripts/embed_web.py` gzips it into `include/web_index.h` at every
 build, so it is part of the firmware and of every update; no file system upload is needed.
@@ -30,6 +35,22 @@ build, so it is part of the firmware and of every update; no file system upload 
 **Partitions:** `esp32dev` and `esp32-poe` use `min_spiffs.csv` (2 × 1.9 MB app for OTA, LittleFS for
 the configuration). Coming from an older build, flash once over USB; this erases the stored
 configuration.
+
+## Amplifier firmware update (XMODEM-1K)
+
+The XPA125B's vendor bootloader takes update files (`.xgf`, stock or OpenXPA125B) on the CAT jack with
+XMODEM-1K at 115200 8N1, so the bridge can update every amp it is connected to:
+
+1. **XPA firmware** tab: choose the amp and the `.xgf` file, *Upload and start*. The bridge keeps the file in its
+   spare OTA partition (up to 496 KiB), stops CAT on that port and waits up to 5 minutes for the bootloader.
+2. At the amp: switch off, hold **PA** and **BAND**, press **POWER**, release when the bootloader screen shows.
+3. Press **PA** (UPDATE). The amp erases its firmware and asks for the file with `C`; the bridge sends it in
+   1024 byte blocks with CRC-16 (8 bit checksum if the receiver asks with NAK) and ends with EOT.
+4. The amp restarts; power-cycle it. CAT on the port starts again by itself.
+
+The bootloader is never changed, so a failed or cancelled update can always be repeated from step 2.
+The bridge refuses a plain `firmware.bin` (it must be the encrypted `.xgf`). The stored file is dropped when
+the bridge's own firmware is updated, since that uses the same partition. REST: `/api/flash` (see the API docs).
 
 ## Build (VS Code + PlatformIO)
 
@@ -67,8 +88,9 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 
 * One command at a time per port, then wait for its reply (150 ms timeout). User commands go
   before polling. After 3 missed replies an amp counts as offline and is probed with `ID;` every 2 s.
-* Polling: `MT ST PT PE` every 250 ms (per amp, configurable), `PS OP AT BM BN TO TX TU TR` every 2 s,
-  `TU` fast while a tune runs. Every reply updates a cached state, and changes are reported to
+* Polling: `MT ST PT PE` every 250 ms (per amp, configurable), `FP FR` every second,
+  `PS OP AT BM BN TO BL TX TU TR` every 2 s, `TU` fast while a tune runs. `FP`, `FR` and `BL` are no longer
+  polled once the amp answers them with `?;` (OpenXPA125B older than 0.2.8), until it comes back online. Every reply updates a cached state, and changes are reported to
   listeners (web API and MQTT).
 * **Network keying:** `TX1` keys, `TX0` releases. While keyed the bridge repeats `TX1` 2 s before
   the amplifier's timeout (`TO`) runs out, until `TX0`. A web page that disconnects while keyed gets
@@ -89,6 +111,7 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 | `src/amp_json.cpp` | JSON state and set commands shared by all interfaces |
 | `src/web_api.cpp` | HTTP server: REST under `/api`, WebSocket `/ws` |
 | `src/mqtt_bridge.cpp` | MQTT and Home Assistant discovery |
+| `src/xpa_flasher.cpp` | amplifier firmware update: XMODEM-1K sender on a CAT port |
 | `include/app_lock.h` | lock between the web server task and `loop()` |
 | `docs/api.md` | REST, WebSocket and MQTT reference |
 | `web/index.html` | web frontend (single file) |

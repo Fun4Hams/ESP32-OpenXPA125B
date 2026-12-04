@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "amp_json.h"
 #include "settings.h"
+#include "xpa_flasher.h"
 
 const char *const kFlagNames[8] = {"high reverse power", "high SWR",       "high power",
                                    "over current",       "low efficiency", "ALC out of control",
@@ -46,6 +47,7 @@ void ampStateToJson(int i, JsonObject o) {
   o["name"] = settings.amps[i].name;
   o["enabled"] = p.running();
   o["online"] = s.online;
+  o["flashing"] = flasher::activeAmp() == i;  // port handed to the XMODEM firmware update
   putOrNull(o, "id", !s.id.isEmpty(), s.id);
   putOrNull(o, "fw", !s.fwVersion.isEmpty(), s.fwVersion);
   putBool(o, "power", s.power);
@@ -59,6 +61,7 @@ void ampStateToJson(int i, JsonObject o) {
   putBool(o, "catTx", s.catTx);
   o["txHold"] = p.txHold();
   putOrNull(o, "txTimeout", s.txTimeout >= 0, s.txTimeout);
+  putBool(o, "backlight", s.backlight);
 
   putOrNull(o, "flags", s.flags >= 0, s.flags);
   JsonArray f = o["faults"].to<JsonArray>();
@@ -90,6 +93,12 @@ void ampStateToJson(int i, JsonObject o) {
   putScaled(m, "current", am.current, 100);
   putScaled(m, "voltage", am.voltage, 100);
   putOrNull(m, "alc", am.alc >= 0, am.alc);
+
+  JsonObject fan = o["fan"].to<JsonObject>();
+  putScaled(fan, "duty", s.fanDuty, 10);       // %
+  putOrNull(fan, "pwm", s.fanCcr >= 0, s.fanCcr);
+  putOrNull(fan, "rpm", s.fanRpm >= 0, s.fanRpm);
+  putScaled(fan, "tacho", s.fanPulses, 10);    // pulses per second
 
   JsonObject st = o["stats"].to<JsonObject>();
   st["replies"] = s.replies;
@@ -161,9 +170,9 @@ static bool parseBandMode(const String &in, bool &autoMode) {
 
 bool buildFieldCommand(const String &field, const String &value, String &cmd, String &err) {
   bool b;
-  if (field == "pa" || field == "atu") {
+  if (field == "pa" || field == "atu" || field == "backlight") {
     if (!parseOnOffText(value, b)) { err = field + ": expected ON/OFF"; return false; }
-    cmd = String(field == "pa" ? "OP" : "AT") + (b ? "1;" : "0;");
+    cmd = String(field == "pa" ? "OP" : field == "atu" ? "AT" : "BL") + (b ? "1;" : "0;");
   } else if (field == "bandMode") {
     if (!parseBandMode(value, b)) { err = "bandMode: expected AUTO/MANUAL"; return false; }
     cmd = b ? "BM1;" : "BM0;";
@@ -197,7 +206,8 @@ bool buildFieldCommand(const String &field, const String &value, String &cmd, St
 bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, String &err) {
   // Order matters: band mode before band (BN switches to MANUAL), tune and
   // power off last.
-  static const char *const order[] = {"bandMode", "band", "pa", "atu", "txTimeout", "tune", "tx", "power"};
+  static const char *const order[] = {"bandMode", "band", "pa", "atu", "txTimeout", "backlight",
+                                     "tune",     "tx",   "power"};
   for (JsonPairConst kv : set) {
     bool known = false;
     for (const char *k : order)

@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """XPA125B emulator for the OpenXPA125B CAT protocol (v0.2, 115200 8N1).
 
+Also emulates the vendor bootloader's XMODEM-1K receiver ('boot' on the
+console), to test the bridge's firmware update without an amplifier.
+
 Answers like an amplifier running the OpenXPA125B firmware, so the bridge can be
 tested without hardware. Connect an ESP32 amp port to a USB-UART adapter
 (ESP TX -> adapter RX, ESP RX -> adapter TX, GND) and run:
@@ -15,6 +18,7 @@ Type commands on stdin to change the simulation while it runs (see 'help').
 Needs pyserial for --port (pip install pyserial).
 """
 import argparse
+import hashlib
 import os
 import random
 import sys
@@ -26,7 +30,7 @@ TRIP_MASK = 0x007B
 
 
 class Amp:
-    def __init__(self, name="OpenXPA125B", fw="0.2.7"):
+    def __init__(self, name="OpenXPA125B", fw="0.2.8"):
         self.lock = threading.RLock()
         self.ident, self.fw = name, fw
         self.power = 1
@@ -51,6 +55,9 @@ class Amp:
         self.peak = {"po": 0.0, "pi": 0.0, "so": 1.0, "si": 1.0}
         self.no_answer = False
         self.log = False
+        self.backlight = 1   # BL
+        self.fan_stuck = False
+        self.boot = None     # Bootloader while in update mode
 
     # -- simulation -------------------------------------------------------
     def keyed(self):
@@ -92,6 +99,14 @@ class Amp:
             swr_out = 1.0 if po == 0 else (1.1 if self.atu and self.tune_state == 1 else self.load_swr)
             for k, v in (("po", po), ("pi", pi), ("so", swr_out), ("si", 1.05 if pi else 1.0)):
                 self.peak[k] = max(v, self.peak[k] * 0.8)
+
+    def fan(self):
+        """(duty 0.1 %, ccr, rpm, pulses/s x10): off below 35 degC, full at 60 degC, 35 % while keyed"""
+        duty = int(min(max((self.temp - 35.0) / 25.0, 0.0), 1.0) * 1000)
+        if self.keyed():
+            duty = max(duty, 350)
+        rpm = 0 if self.fan_stuck else int(duty * 3.6)
+        return duty, duty * 5, rpm, rpm * 2 * 10 // 60
 
     def meters(self):
         po, pi = self.peak["po"], self.peak["pi"]
@@ -189,6 +204,14 @@ class Amp:
                     return "E1;"
                 self.timeout = int(p)
                 return "TO%03d;" % self.timeout
+            if c == "BL":
+                return onoff("backlight", allow_busy=True)
+            if c == "FP" and p == "":
+                d, ccr, _, _ = self.fan()
+                return "FP%d,%d;" % (d, ccr)
+            if c == "FR" and p == "":
+                _, _, rpm, pulses = self.fan()
+                return "FR%d,%d;" % (rpm, pulses)
             if c == "PT" and p == "":
                 return "PT%d;" % self.keyed()
             if c == "RA" and p == "":
@@ -198,11 +221,125 @@ class Amp:
             return "?;"
 
 
+def crc16(data):
+    crc = 0
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
+        crc &= 0xFFFF
+    return crc
+
+
+class Bootloader:
+    """XMODEM(-1K) receiver like the vendor bootloader: erases, then asks with 'C'
+    once a second, ACKs good blocks, writes the file at EOT and 'reboots'."""
+    SOH, STX, EOT, ACK, NAK, CAN = 0x01, 0x02, 0x04, 0x06, 0x15, 0x18
+
+    def __init__(self, amp, write, out, nak_every=0, checksum=False):
+        self.amp, self.write, self.out = amp, write, out
+        self.nak_every, self.checksum = nak_every, checksum
+        self.buf = bytearray()
+        self.data = bytearray()
+        self.expect = 1
+        self.started = False
+        self.naked = set()
+        self.ready_at = time.time() + 3.0  # "erasing"
+        self.last_c = 0.0
+        self.give_up = time.time() + 120
+        print("[boot] bootloader: erasing application (3 s), then waiting for XMODEM")
+
+    def tick(self):
+        now = time.time()
+        if self.started or now < self.ready_at:
+            return
+        if now > self.give_up:
+            print("[boot] nothing received (application erased: 'boot' again)")
+            self.amp.boot = None
+            return
+        if now - self.last_c >= 1.0:
+            self.last_c = now
+            self.write(bytes([self.NAK]) if self.checksum else b"C")
+
+    def feed(self, data):
+        if time.time() < self.ready_at:
+            return
+        self.buf += data
+        while self.buf:
+            h = self.buf[0]
+            if h == self.EOT:
+                del self.buf[0]
+                self.write(bytes([self.ACK]))
+                self.finish()
+                return
+            if h == self.CAN:
+                if len(self.buf) >= 2 and self.buf[1] == self.CAN:
+                    print("[boot] transfer cancelled by the sender (application erased: 'boot' again)")
+                    self.amp.boot = None
+                    return
+                if len(self.buf) < 2:
+                    return
+                del self.buf[0]
+                continue
+            if h not in (self.SOH, self.STX):
+                del self.buf[0]  # line noise
+                continue
+            size = 1024 if h == self.STX else 128
+            total = 3 + size + (1 if self.checksum else 2)
+            if len(self.buf) < total:
+                return
+            pkt, self.buf = bytes(self.buf[:total]), self.buf[total:]
+            self.started = True
+            self.block(pkt, size)
+
+    def block(self, pkt, size):
+        n, inv, payload = pkt[1], pkt[2], pkt[3:3 + size]
+        if self.checksum:
+            ok = sum(payload) & 0xFF == pkt[-1]
+        else:
+            ok = crc16(payload) == (pkt[-2] << 8 | pkt[-1])
+        if n != (~inv & 0xFF) or not ok:
+            print("[boot] block %d: bad header or CRC, NAK" % n)
+            self.write(bytes([self.NAK]))
+            return
+        if n == ((self.expect - 1) & 0xFF):
+            self.write(bytes([self.ACK]))  # repeated block (our ACK was lost)
+            return
+        if n != (self.expect & 0xFF):
+            print("[boot] block %d out of sequence (expected %d), cancel" % (n, self.expect & 0xFF))
+            self.write(bytes([self.CAN, self.CAN]))
+            self.amp.boot = None
+            return
+        if self.nak_every and self.expect % self.nak_every == 0 and self.expect not in self.naked:
+            self.naked.add(self.expect)
+            print("[boot] block %d: NAK on purpose (test)" % self.expect)
+            self.write(bytes([self.NAK]))
+            return
+        self.data += payload
+        self.expect += 1
+        if (self.expect - 1) % 50 == 0:
+            print("[boot] %d blocks received" % (self.expect - 1))
+        self.write(bytes([self.ACK]))
+
+    def finish(self):
+        data = bytes(self.data).rstrip(b"\x1a")  # padding of the last block
+        with open(self.out, "wb") as f:
+            f.write(data)
+        print("[boot] done: %d blocks, %d bytes (padding removed) -> %s, sha256 %s"
+              % (self.expect - 1, len(data), self.out, hashlib.sha256(data).hexdigest()))
+        print("[boot] restarting the application")
+        self.amp.boot = None
+        self.amp.no_answer = False
+
+
 class Parser:
     def __init__(self, amp, write):
         self.amp, self.write, self.buf, self.overflow = amp, write, "", False
 
     def feed(self, data):
+        if self.amp.boot:
+            self.amp.boot.feed(data)
+            return
         for ch in data.decode("ascii", "replace"):
             if ch in ";\r\n":
                 if self.overflow:
@@ -234,6 +371,11 @@ HELP = """commands:
   band <0..10>    band the radio reports in AUTO mode
   temp <C>        heatsink temperature
   fault <hex>     force fault flags (e.g. 2 = high SWR), 'fault 0' clears
+  fan stuck|ok    tacho reads 0 (fan blocked) / normal
+  boot [nak N] [checksum]
+                  start the bootloader's XMODEM update (like PA+BAND+POWER, then PA);
+                  'nak N' rejects every Nth block once, 'checksum' asks with NAK
+                  instead of 'C'. The received file goes to --fw-out.
   off / on        stop / resume answering (simulates power off / unplugged)
   log on|off      print every command
   state           show the simulated state
@@ -261,6 +403,12 @@ def console(amp):
                 elif w[0] == "fault":
                     amp.forced_flags = int(w[1], 16)
                     amp.flags = amp.forced_flags
+                elif w[0] == "fan":
+                    amp.fan_stuck = w[1] == "stuck"
+                elif w[0] == "boot":
+                    nak = int(w[w.index("nak") + 1]) if "nak" in w else 0
+                    amp.no_answer = True
+                    amp.boot = Bootloader(amp, amp.write, amp.fw_out, nak, "checksum" in w)
                 elif w[0] == "off":
                     amp.no_answer = True
                 elif w[0] == "on":
@@ -268,9 +416,11 @@ def console(amp):
                 elif w[0] == "log":
                     amp.log = w[1] == "on"
                 elif w[0] == "state":
-                    print("band %s %s, PA %d (in line %d), ATU %d, keyed %d (CAT %d), tune %d, flags %04X, meters %s"
+                    print("band %s %s, PA %d (in line %d), ATU %d, keyed %d (CAT %d), tune %d, flags %04X, "
+                          "backlight %d, fan %s, meters %s"
                           % (BANDS[amp.band], "AUTO" if amp.band_mode else "MANUAL", amp.pa, amp.pa_in_line(),
-                             amp.atu, amp.keyed(), amp.cat_tx, amp.tune_state, amp.flags, amp.meters()))
+                             amp.atu, amp.keyed(), amp.cat_tx, amp.tune_state, amp.flags, amp.backlight,
+                             amp.fan(), amp.meters()))
                 elif w[0] == "quit":
                     os._exit(0)
                 else:
@@ -286,12 +436,15 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--log", action="store_true", help="print every command")
     ap.add_argument("--no-console", action="store_true", help="do not read commands from stdin")
+    ap.add_argument("--fw-out", default="xpa_received.xgf", help="where 'boot' writes the received update file")
+    ap.add_argument("--boot", action="store_true", help="start in the bootloader's XMODEM update mode")
     a = ap.parse_args()
     if not a.port and not a.pty:
         ap.error("give --port or --pty")
 
     amp = Amp()
     amp.log = a.log
+    amp.fw_out = a.fw_out
 
     if a.pty:
         import pty
@@ -309,10 +462,17 @@ def main():
         write = ser.write
 
     parser = Parser(amp, write)
+    amp.write = write
+    if a.boot:
+        amp.no_answer = True
+        amp.boot = Bootloader(amp, write, a.fw_out)
 
     def ticker():
         while True:
             amp.tick()
+            boot = amp.boot
+            if boot:
+                boot.tick()
             time.sleep(0.05)
 
     threading.Thread(target=ticker, daemon=True).start()

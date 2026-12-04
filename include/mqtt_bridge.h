@@ -4,7 +4,7 @@
 //   base/ampN/availability      online/offline: amplifier answers on CAT (retained)
 //   base/ampN/state             full state as JSON (retained)
 //   base/ampN/set               JSON like the REST set request, e.g. {"pa":true}
-//   base/ampN/set/<field>       one field as text: pa ON, band 20m, bandMode AUTO ...
+//   base/ampN/set/<field>       one field as text: pa ON, band 20m, bandMode AUTO, backlight OFF ...
 //   base/ampN/tx                ON = TX1 (held by the bridge until OFF), OFF = TX0
 //   base/ampN/cat               raw CAT command, answer on base/ampN/cat/reply
 //   base/ampN/result            results of set commands (JSON)

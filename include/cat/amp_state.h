@@ -10,9 +10,10 @@ enum AmpChange : uint32_t {
   CH_INFO = 1 << 1,      // ID, FV
   CH_METERS = 1 << 2,    // AL SI SO PI PO TP CU VO
   CH_STATUS = 1 << 3,    // ST, PT, PE, TX (keying)
-  CH_SETTINGS = 1 << 4,  // PS, OP, AT, BM, BN, TO
+  CH_SETTINGS = 1 << 4,  // PS, OP, AT, BM, BN, TO, BL
   CH_TUNE = 1 << 5,      // TU, TR
   CH_DEBUG = 1 << 6,     // RA, RL
+  CH_FAN = 1 << 7,       // FP, FR
 };
 
 struct AmpMeters {
@@ -45,6 +46,12 @@ struct AmpState {
   int8_t ptt = -1;       // PT 0/1 (amp keyed by PTT or CAT)
   int16_t txTimeout = -1;// TO seconds
   int32_t flags = -1;    // ST bit mask
+  int8_t backlight = -1; // BL 0/1 (LCD backlight)
+
+  int32_t fanDuty = -1;    // FP, 0.1 % (0..1000)
+  int32_t fanCcr = -1;     // FP, raw compare value (0..5000)
+  int32_t fanRpm = -1;     // FR, RPM (2 pulses per revolution)
+  int32_t fanPulses = -1;  // FR, tacho pulses per second x10
 
   int8_t tuneState = -1;   // TU 0 none, 1 ok, 2 running, 3 failed, 4 aborted
   int32_t tuneMetric = -1; // TR

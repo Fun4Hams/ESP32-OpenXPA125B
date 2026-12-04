@@ -60,6 +60,14 @@ class CatPort {
 
   void onChange(ChangeCallback cb) { changeCb_ = cb; }
 
+  // Hand the UART to someone else (the XMODEM firmware flasher): pending
+  // commands fail, polling stops and the amp counts as offline. While
+  // paused, loop() does not touch the UART. resume() starts polling again.
+  void pause();
+  void resume();
+  bool paused() const { return paused_; }
+  HardwareSerial *uart() { return serial_; }
+
  private:
   struct Pending {
     String cmd;
@@ -74,6 +82,7 @@ class CatPort {
   void parseReply(const String &reply, bool fromPoll);
   void schedulePolls();
   void notify(uint32_t changes);
+  void flushChanges();
   void setOnline(bool on);
 
   uint8_t index_;
@@ -88,8 +97,12 @@ class CatPort {
   String rxLine_;
   uint8_t missed_ = 0;
 
-  uint32_t lastFast_ = 0, lastSlow_ = 0, lastProbe_ = 0;
+  uint32_t lastFast_ = 0, lastSlow_ = 0, lastFan_ = 0, lastProbe_ = 0;
   bool needInfo_ = true;
+  bool paused_ = false;
+  // Commands the amp answered with "?;" (older OpenXPA125B firmware):
+  // not polled again until it comes back online.
+  uint8_t unsupported_ = 0;
 
   bool txHold_ = false;
   uint32_t lastTx1_ = 0;

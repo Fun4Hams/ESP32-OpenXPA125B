@@ -11,6 +11,7 @@
 #include "app_lock.h"
 #include "mqtt_bridge.h"
 #include "web_api.h"
+#include "xpa_flasher.h"
 
 void setup() {
   Serial.begin(115200);
@@ -34,6 +35,7 @@ void loop() {
   {
     AppLock l;
     amps.loop();
+    flasher::loop();
   }
   net.loop();
   webapi::loop();

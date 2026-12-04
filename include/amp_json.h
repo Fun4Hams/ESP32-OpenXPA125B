@@ -10,7 +10,7 @@
 void ampStateToJson(int i, JsonObject o);
 
 // Turn a set request into CAT commands, in a safe order.
-// Accepted keys: pa, atu, bandMode, band, txTimeout, tune, tx, power.
+// Accepted keys: pa, atu, bandMode, band, txTimeout, backlight, tune, tx, power.
 // Returns false and sets err on the first invalid value.
 bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, String &err);
 

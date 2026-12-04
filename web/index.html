@@ -31,6 +31,7 @@ main{padding:16px;max-width:1300px;margin:0 auto}
 .meters span{display:block;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
 .meters b{font-variant-numeric:tabular-nums;font-weight:600}
 .meters .hi{color:var(--warn)}
+.meters .w2{grid-column:span 2}
 .alert{border-radius:6px;padding:6px 10px;margin:8px 0;font-size:14px;display:none}
 .alert.bad{background:#47191b;color:#ffb3b5}.alert.warn{background:#4a3513;color:#ffd699}
 .ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
@@ -58,6 +59,8 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#333b47;padding:8px 16px;border-radius:8px;display:none;z-index:9}
 #toast.bad{background:var(--bad)}
 progress{width:100%}
+ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
+.status{margin-top:10px;min-height:1.4em}
 </style>
 </head>
 <body>
@@ -67,6 +70,7 @@ progress{width:100%}
   <nav>
     <button data-tab="amps" class="on">Amplifiers</button>
     <button data-tab="cat">CAT console</button>
+    <button data-tab="xpafw">XPA firmware</button>
     <button data-tab="settings">Settings</button>
     <button data-tab="system">System</button>
   </nav>
@@ -86,6 +90,35 @@ progress{width:100%}
   </div>
 </section>
 
+<section id="xpafw">
+  <div class="card" style="max-width:760px">
+    <h2>XPA125B firmware update</h2>
+    <div class="form" style="margin-top:12px">
+      <div><label for="xfAmp">Amplifier</label><select id="xfAmp"></select></div>
+      <div><label for="xfFile">Update file (.xgf)</label><input type="file" id="xfFile" accept=".xgf"></div>
+    </div>
+    <div class="row2">
+      <button class="btn" id="xfGo">Upload and start</button>
+      <button class="btn sec" id="xfStart">Start with stored file</button>
+      <button class="btn sec" id="xfCancel">Cancel</button>
+    </div>
+    <progress id="xfProg" value="0" max="100" style="margin-top:12px"></progress>
+    <div class="status" id="xfStatus"></div>
+    <ol class="steps small">
+      <li>Choose the amplifier and the <code>.xgf</code> update file, then <b>Upload and start</b>. The bridge keeps the file
+        and stops CAT on that port until the transfer has ended.</li>
+      <li>At the amplifier: switch it off. Hold <b>PA</b> and <b>BAND</b>, press <b>POWER</b>, and release all keys when the
+        bootloader screen appears.</li>
+      <li>Press <b>PA</b> (UPDATE). The amplifier erases its firmware (about 3 s) and asks for the file: the transfer starts
+        by itself (XMODEM-1K, 115200 baud) and takes about a minute.</li>
+      <li>When it is done the amplifier restarts. Power-cycle it once; CAT starts again by itself.</li>
+    </ol>
+    <div class="small">Do not switch the amplifier off during the transfer. The vendor bootloader is never touched, so after a
+      failed or cancelled update simply start again at step 2. The file stays on the bridge, so further amplifiers can be
+      updated with <b>Start with stored file</b>. The bridge's own firmware update (System) discards the stored file.</div>
+  </div>
+</section>
+
 <section id="settings">
   <form id="cfgForm"></form>
   <div class="row2" style="max-width:420px">
@@ -97,7 +130,7 @@ progress{width:100%}
 
 <section id="system">
   <fieldset><legend>Status</legend><div class="form" id="sysInfo"></div></fieldset>
-  <fieldset><legend>Firmware update</legend>
+  <fieldset><legend>Bridge firmware update</legend>
     <input type="file" id="fwFile" accept=".bin">
     <div class="row2" style="max-width:420px"><button class="btn" id="fwGo">Upload and install</button></div>
     <progress id="fwProg" value="0" max="100" style="display:none;margin-top:10px"></progress>
@@ -124,6 +157,7 @@ $$("nav button").forEach(b=>b.onclick=()=>{
   $$("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.tab));
   if(b.dataset.tab==="settings")loadConfig();
   if(b.dataset.tab==="system")loadInfo();
+  if(b.dataset.tab==="xpafw")loadFlash();
 });
 
 // ---- websocket
@@ -138,6 +172,7 @@ async function connect(){
     let m;try{m=JSON.parse(e.data)}catch(_){return}
     if(m.type==="info"){info=m;$("#title").textContent="OpenXPA125B · "+m.hostname;buildCards()}
     else if(m.type==="state"){amps[m.amp]=m.state;renderAmp(m.amp)}
+    else if(m.type==="flash"){renderFlash(m.flash)}
     else if(m.type==="result"){const cb=pending[m.id];delete pending[m.id];if(cb)cb(m);else if(m.error)toast(m.error,true)}
   };
 }
@@ -154,12 +189,13 @@ const setAmp=(n,set)=>send({amp:n,set});
 // ---- amp cards
 function buildCards(){
   const g=$("#ampGrid");g.innerHTML="";
-  const sel=$("#catAmp");sel.innerHTML="";
+  const sel=$("#catAmp"),xs=$("#xfAmp"),xv=xs.value;sel.innerHTML="";xs.innerHTML="";
   for(let n=1;n<=info.amps;n++){
     sel.insertAdjacentHTML("beforeend",`<option value="${n}">Amp ${n}</option>`);
+    xs.insertAdjacentHTML("beforeend",`<option value="${n}">Amp ${n}</option>`);
     g.insertAdjacentHTML("beforeend",`
 <div class="card offline" id="amp${n}">
-  <h2><span class="nm">Amp ${n}</span><span class="badge st">offline</span><span class="badge ptt" style="display:none">TX</span><span class="badge pe" style="display:none">PA in line</span></h2>
+  <h2><span class="nm">Amp ${n}</span><span class="badge st">offline</span><span class="badge ptt" style="display:none">TX</span><span class="badge pe" style="display:none">PA in line</span><span class="badge fl warn" style="display:none">firmware update</span></h2>
   <div class="live">
   <div class="alert bad trip"></div><div class="alert warn wrn"></div>
   <div class="big"><b class="po">–</b><span>W out</span></div>
@@ -173,6 +209,8 @@ function buildCards(){
     <div><span>Current</span><b class="cu">–</b> A</div>
     <div><span>ALC</span><b class="al">–</b></div>
     <div><span>Band</span><b class="bd">–</b></div>
+    <div class="w2"><span>Fan PWM</span><b class="fd">–</b> %</div>
+    <div class="w2"><span>Fan speed</span><b class="fs">–</b> rpm</div>
   </div>
   <div class="ctl">
     <div><label>PA</label><button class="t pa">PA</button></div>
@@ -187,6 +225,7 @@ function buildCards(){
   <div class="small"><span class="tr"></span> <span class="idv"></span></div>
   <div class="row2" style="justify-content:flex-end">
     <div style="flex:0 0 150px"><label class="small" style="margin:0">CAT TX timeout (s)</label><input type="number" min="1" max="600" class="to"></div>
+    <button class="t bl" style="flex:0 0 130px;align-self:end">LCD light</button>
     <button class="t off" style="flex:0 0 110px;align-self:end">Power off</button>
   </div>
   </div>
@@ -197,6 +236,7 @@ function buildCards(){
     c.querySelector(".bm").onclick=()=>setAmp(n,{bandMode:amps[n]&&amps[n].bandMode==="AUTO"?"MANUAL":"AUTO"});
     c.querySelector(".bsel").onchange=e=>setAmp(n,{band:+e.target.value});
     c.querySelector(".tune").onclick=()=>setAmp(n,{tune:true});
+    c.querySelector(".bl").onclick=()=>setAmp(n,{backlight:!(amps[n]&&amps[n].backlight)});
     c.querySelector(".to").onchange=e=>setAmp(n,{txTimeout:+e.target.value});
     c.querySelector(".off").onclick=()=>{if(confirm(`Switch amp ${n} off? It cannot be switched on again over the network.`))setAmp(n,{power:false})};
     const tx=c.querySelector(".txbtn");
@@ -204,6 +244,7 @@ function buildCards(){
     ["pointerup","pointercancel","lostpointercapture"].forEach(ev=>tx.addEventListener(ev,()=>stopTx(n)));
     if(amps[n])renderAmp(n);
   }
+  if(xv)xs.value=xv;
 }
 // Hold to transmit: TX1 on press (the bridge keeps the amp keyed), TX0 on
 // release. If the page is closed, the bridge sends TX0 itself.
@@ -245,6 +286,10 @@ function renderAmp(n){
   q(".cu").textContent=fmt(m.current,2);q(".cu").classList.toggle("hi",m.current>25);
   q(".al").textContent=m.alc??"–";
   q(".bd").textContent=s.band??"–";
+  const fan=s.fan||{};
+  q(".fd").textContent=fmt(fan.duty);
+  q(".fs").textContent=fan.rpm??"–";
+  q(".fl").style.display=s.flashing?"":"none";
   const tripMsg=s.trip?(s.faults||[]).filter(f=>f!=="high power"&&f!=="over temperature"):[];
   const warnMsg=s.warning?(s.faults||[]).filter(f=>f==="high power"||f==="over temperature"):[];
   q(".trip").style.display=tripMsg.length?"block":"none";q(".trip").textContent="Protection: "+tripMsg.join(", ");
@@ -257,6 +302,8 @@ function renderAmp(n){
   const to=q(".to");if(document.activeElement!==to)to.value=s.txTimeout??"";
   [".pa",".atu",".bm",".bsel",".to"].forEach(k=>q(k).disabled=busy);
   q(".off").disabled=!s.online;
+  const bl=q(".bl");bl.disabled=!s.online||s.backlight===null;
+  bl.classList.toggle("on",!!s.backlight);bl.textContent=s.backlight===null?"LCD light –":s.backlight?"LCD light on":"LCD light off";
   const t=s.tune||{};
   q(".tune").disabled=!s.online||t.state==="running";q(".tune").textContent=t.state==="running"?"Tuning…":"Tune";
   q(".tr").textContent=t.state&&t.state!=="none"?`Last tune: ${t.state}${t.metric!==null?` (metric ${t.metric})`:""}${t.word&&t.word!=="000000"?`, ATU ${t.word}`:""}.`:"";
@@ -277,6 +324,63 @@ function catSend(){
 }
 $("#catSend").onclick=catSend;
 $("#catCmd").onkeydown=e=>{if(e.key==="Enter")catSend()};
+
+// ---- XPA125B firmware update (XMODEM-1K through the bridge)
+let flash={state:"idle",image:null}, xfUploading=false;
+const xfBusy=f=>["waiting","sending","finishing"].includes(f.state);
+function renderFlash(f){
+  if(f)flash=f;f=flash;
+  const st=$("#xfStatus"),p=$("#xfProg"),busy=xfBusy(f);
+  const img=f.image?`Stored file: ${esc(f.image.name)} (${f.image.size} bytes).`:"No file stored on the bridge.";
+  const a=`Amp ${f.amp}`;
+  let t;
+  if(xfUploading)t="Uploading the file to the bridge…";
+  else if(f.state==="waiting")t=`<b>${a}: waiting for the bootloader</b> (${f.elapsed||0} s). Start it at the amplifier: steps 2 and 3.`;
+  else if(f.state==="sending")t=`<b>${a}: sending</b> block ${f.acked} of ${f.blocks} (${f.progress} %)${f.retries?`, ${f.retries} retries`:""}.`;
+  else if(f.state==="finishing")t=`<b>${a}: ending the transfer…</b>`;
+  else if(f.state==="done")t=`<b>${a}: update finished</b> in ${f.elapsed} s. Power-cycle the amplifier. ${img}`;
+  else if(f.state==="failed")t=`<b style="color:var(--bad)">${a}: ${esc(f.error||"failed")}</b>${f.acked?` (after ${f.acked} of ${f.blocks} blocks)`:""}. ${img}`;
+  else t=img;
+  st.innerHTML=t;
+  if(!xfUploading)p.value=f.state==="done"?100:busy||f.state==="failed"?f.progress:0;
+  $("#xfGo").disabled=busy||xfUploading;
+  $("#xfStart").disabled=busy||xfUploading||!f.image;
+  $("#xfCancel").disabled=!busy;
+  $("#xfAmp").disabled=busy;
+}
+async function xfApi(path,body){
+  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+  let j={};try{j=await r.json()}catch(_){}
+  if(j.state)renderFlash(j);
+  if(!r.ok)throw new Error(j.error||r.status);
+  return j;
+}
+async function xfStart(){
+  const n=+$("#xfAmp").value;
+  try{await xfApi("/api/flash/start",{amp:n});toast(`Amp ${n}: waiting for the bootloader`)}
+  catch(e){toast("start failed: "+e.message,true)}
+}
+async function loadFlash(){try{renderFlash(await (await fetch("/api/flash",{cache:"no-store"})).json())}catch(e){}}
+$("#xfGo").onclick=()=>{
+  const f=$("#xfFile").files[0],n=+$("#xfAmp").value;
+  if(!f){toast("choose the .xgf update file first",true);return}
+  if(!/\.xgf$/i.test(f.name)&&!confirm(`${f.name} is not an .xgf file. Send it anyway?`))return;
+  if(!confirm(`Update amp ${n} with ${f.name} (${f.size} bytes)? CAT on this port stops until the transfer has ended.`))return;
+  const x=new XMLHttpRequest(),fd=new FormData(),p=$("#xfProg");
+  fd.append("image",f,f.name);
+  xfUploading=true;p.value=0;renderFlash();
+  x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded/e.total*100};
+  x.onload=()=>{
+    xfUploading=false;let j={};try{j=JSON.parse(x.responseText)}catch(_){}
+    if(j.flash)renderFlash(j.flash);else renderFlash();
+    if(x.status===200)xfStart();else toast("upload failed: "+(j.error||x.status),true);
+  };
+  x.onerror=()=>{xfUploading=false;renderFlash();toast("upload failed",true)};
+  x.open("POST","/api/flash/image");x.send(fd);
+};
+$("#xfStart").onclick=()=>{const n=+$("#xfAmp").value;if(confirm(`Update amp ${n} with ${flash.image?flash.image.name:"the stored file"}? CAT on this port stops until the transfer has ended.`))xfStart()};
+$("#xfCancel").onclick=async()=>{try{await xfApi("/api/flash/cancel")}catch(e){toast("cancel failed: "+e.message,true)}};
+renderFlash();
 
 // ---- settings
 const CFG=[

@@ -106,6 +106,12 @@ static const Entity kEntities[] = {
     {"sensor", "voltage", "Supply voltage",
      "\"unit_of_measurement\":\"V\",\"device_class\":\"voltage\",\"state_class\":\"measurement\","
      "\"value_template\":\"{{ value_json.meters.voltage }}\""},
+    {"sensor", "fan_duty", "Fan PWM",
+     "\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\",\"icon\":\"mdi:fan\","
+     "\"value_template\":\"{{ value_json.fan.duty }}\""},
+    {"sensor", "fan_speed", "Fan speed",
+     "\"unit_of_measurement\":\"rpm\",\"state_class\":\"measurement\",\"icon\":\"mdi:fan\","
+     "\"value_template\":\"{{ value_json.fan.rpm }}\""},
     {"sensor", "alc", "ALC", "\"entity_category\":\"diagnostic\",\"value_template\":\"{{ value_json.meters.alc }}\""},
     {"sensor", "tune_state", "Tune result", "\"icon\":\"mdi:tune\",\"value_template\":\"{{ value_json.tune.state }}\""},
     {"sensor", "faults", "Faults",
@@ -125,6 +131,9 @@ static const Entity kEntities[] = {
     {"switch", "atu", "ATU",
      "\"command_topic\":\"~/set/atu\",\"icon\":\"mdi:tune-variant\","
      "\"value_template\":\"{{ 'ON' if value_json.atu else 'OFF' }}\""},
+    {"switch", "backlight", "LCD backlight",
+     "\"command_topic\":\"~/set/backlight\",\"icon\":\"mdi:brightness-6\",\"entity_category\":\"config\","
+     "\"value_template\":\"{{ 'ON' if value_json.backlight else 'OFF' }}\""},
     {"select", "band", "Band",
      "\"command_topic\":\"~/set/band\",\"value_template\":\"{{ value_json.band }}\","
      "\"options\":[\"160m\",\"80m\",\"60m\",\"40m\",\"30m\",\"20m\",\"17m\",\"15m\",\"12m\",\"10m\",\"6m\"]"},
@@ -387,7 +396,7 @@ void loop() {
   for (int i = 0; i < XPA_MAX_AMPS; i++) {
     uint32_t d = dirty[i];
     if (!d) continue;
-    bool urgent = d & ~CH_METERS;
+    bool urgent = d & ~(CH_METERS | CH_FAN);
     if (!urgent && now - lastPub[i] < MQTT_METER_INTERVAL_MS) continue;
     if (failedPublishes && now - lastPub[i] < 250) continue;  // back off after a failure
     dirty[i] = 0;

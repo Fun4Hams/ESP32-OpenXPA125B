@@ -36,6 +36,75 @@ build, so it is part of the firmware and of every update; no file system upload 
 the configuration). Coming from an older build, flash once over USB; this erases the stored
 configuration.
 
+## Behind a reverse proxy
+
+The web page uses only relative URLs (`api/...`, `ws`), so it works at the root of the bridge and also
+when a reverse proxy publishes it under a sub-path such as `https://example.org/xpa/`. The proxy has
+to strip the prefix, pass WebSocket upgrades through and not buffer firmware uploads. If the page is
+opened without the trailing slash (`/xpa`), it reloads itself as `/xpa/`; the nginx example below
+redirects that on the proxy already.
+
+```nginx
+# inside the server { } block of https://example.org
+location = /xpa {
+    return 301 /xpa/;
+}
+
+location /xpa/ {
+    # the trailing slash strips /xpa/: /xpa/api/info -> http://openxpa.local/api/info
+    proxy_pass http://openxpa.local/;
+    proxy_http_version 1.1;
+
+    # WebSocket (/xpa/ws)
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+
+    # basic auth of the bridge: nginx passes the Authorization header on unless you
+    # add your own auth_basic here (then log in to the bridge with the same user/password
+    # or turn the bridge's login off). Never set Authorization to "" here.
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # firmware.bin (bridge) and .xgf (amp) uploads
+    client_max_body_size 8m;
+    proxy_request_buffering off;
+    proxy_buffering off;
+}
+```
+
+and once in the `http { }` block:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+```
+
+**Apache** (2.4) needs `mod_proxy`, `mod_proxy_http` and `mod_proxy_wstunnel`
+(`a2enmod proxy proxy_http proxy_wstunnel`). Restart Apache fully after enabling the modules
+(`systemctl restart apache2`); a reload is not enough for the WebSocket to work.
+
+```apache
+RedirectMatch ^/openxpa$ /openxpa/
+
+# the WebSocket rule must come before the general one
+ProxyPass        /openxpa/ws ws://openxpa.local/ws
+ProxyPass        /openxpa/   http://openxpa.local/
+ProxyPassReverse /openxpa/   http://openxpa.local/
+```
+
+From Apache 2.4.47 on, a single rule works as well:
+`ProxyPass /openxpa/ http://openxpa.local/ upgrade=websocket`. Apache passes the `Authorization`
+header on and streams uploads by default; raise `LimitRequestBody` if you set it lower than 8 MB.
+
+Use the bridge's IP address in `proxy_pass` if the proxy cannot resolve `openxpa.local` (mDNS).
+REST clients then use `https://example.org/xpa/api/...`; the WebSocket is `wss://example.org/xpa/ws`.
+MQTT does not go through the proxy.
+
 ## Amplifier firmware update (XMODEM-1K)
 
 The XPA125B's vendor bootloader takes update files (`.xgf`, stock or OpenXPA125B) on the CAT jack with

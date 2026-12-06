@@ -88,6 +88,8 @@ sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `T
 
 Each result is `{"cmd": "OP1;", "status": "ok|error|timeout|queue_full|disabled|rejected", "reply": "OP1;", "error": "..."}`.
 
+Behind a reverse proxy that publishes the bridge under a sub-path, put that prefix in front of every path (`/xpa/api/amps/1`, `/xpa/ws`); see *Behind a reverse proxy* in the README.
+
 JSON bodies are accepted with or without `Content-Type: application/json` (plain `curl -d` works).
 
 Example:

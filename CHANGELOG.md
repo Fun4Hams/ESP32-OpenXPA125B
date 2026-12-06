@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+* Web page works behind a reverse proxy under a sub-path (e.g. `https://example.org/xpa/`): all API, upload and
+  WebSocket URLs are relative now, and the page adds a missing trailing slash (`/xpa` -> `/xpa/`) itself.
+* README: *Behind a reverse proxy* section with an nginx example (prefix stripping, WebSocket upgrade, long read
+  timeout, basic auth pass-through, unbuffered firmware uploads)
+  and an Apache example (`mod_proxy_wstunnel`, full restart needed).
+
 ## 0.1.7
 * CAT protocol 0.2.8: fan PWM (`FP`) and fan tacho (`FR`) are polled every second and shown on the web page
   (`fan` in the state: duty in %, raw compare value, RPM, tacho pulses per second); LCD backlight (`BL`) as

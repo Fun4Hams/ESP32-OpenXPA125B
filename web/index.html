@@ -5,6 +5,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenXPA125B</title>
+<script>
+// All URLs below are relative, so the page also works behind a reverse proxy under a sub-path
+// (https://example.org/xpa/). Without the trailing slash (/xpa) they would resolve against the
+// parent path, so add it.
+if(!location.pathname.endsWith("/")&&!/\.html?$/.test(location.pathname))location.replace(location.pathname+"/"+location.search+location.hash);
+</script>
 <style>
 :root{--bg:#14171c;--card:#1e232b;--line:#2c333d;--text:#e6e9ee;--dim:#8b95a3;--acc:#3d8bfd;--ok:#2fb36d;--warn:#e9a23b;--bad:#e5484d;--tx:#e5484d}
 *{box-sizing:border-box}
@@ -173,9 +179,10 @@ $$("nav button").forEach(b=>b.onclick=()=>{
 // ---- websocket
 async function connect(){
   let token="";
-  try{token=(await (await fetch("/api/wstoken",{cache:"no-store"})).json()).token}
+  try{token=(await (await fetch("api/wstoken",{cache:"no-store"})).json()).token}
   catch(e){$("#ampGrid").innerHTML='<div class="card">Cannot reach the bridge, retrying…</div>';setTimeout(connect,3000);return}
-  ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?token="+encodeURIComponent(token));
+  const wsUrl=new URL("ws",location.href);wsUrl.protocol=location.protocol==="https:"?"wss:":"ws:";wsUrl.search="?token="+encodeURIComponent(token);wsUrl.hash="";
+  ws=new WebSocket(wsUrl.href);
   ws.onopen=()=>$("#conn").classList.add("ok");
   ws.onclose=()=>{$("#conn").classList.remove("ok");Object.keys(txTimers).forEach(stopTx);setTimeout(connect,2000)};
   ws.onmessage=e=>{
@@ -387,10 +394,10 @@ async function xfApi(path,body){
 async function xfStart(){
   const n=+$("#xfAmp").value;
   const up=$("#xfUp").checked;
-  try{await xfApi("/api/flash/start",{amp:n,enterUpdateMode:up});toast(up?`Amp ${n}: entering update mode`:`Amp ${n}: waiting for the bootloader`)}
+  try{await xfApi("api/flash/start",{amp:n,enterUpdateMode:up});toast(up?`Amp ${n}: entering update mode`:`Amp ${n}: waiting for the bootloader`)}
   catch(e){toast("start failed: "+e.message,true)}
 }
-async function loadFlash(){try{renderFlash(await (await fetch("/api/flash",{cache:"no-store"})).json())}catch(e){}}
+async function loadFlash(){try{renderFlash(await (await fetch("api/flash",{cache:"no-store"})).json())}catch(e){}}
 $("#xfGo").onclick=()=>{
   const f=$("#xfFile").files[0],n=+$("#xfAmp").value;
   if(!f){toast("choose the .xgf update file first",true);return}
@@ -406,7 +413,7 @@ $("#xfGo").onclick=()=>{
     if(x.status===200)xfStart();else toast("upload failed: "+(j.error||x.status),true);
   };
   x.onerror=()=>{xfUploading=false;renderFlash();toast("upload failed",true)};
-  x.open("POST","/api/flash/image");x.send(fd);
+  x.open("POST","api/flash/image");x.send(fd);
 };
 function xfConfirm(n,name){
   return confirm($("#xfUp").checked
@@ -414,7 +421,7 @@ function xfConfirm(n,name){
     :`Update amp ${n} with ${name}?\n\nCAT on this port stops. Then enter update mode at the amplifier (PA + BAND while switching on, then PA): this erases its firmware, so it only works again after a successful upload.`);
 }
 $("#xfStart").onclick=()=>{const n=+$("#xfAmp").value;if(xfConfirm(n,flash.image?flash.image.name:"the stored file"))xfStart()};
-$("#xfCancel").onclick=async()=>{try{await xfApi("/api/flash/cancel")}catch(e){toast("cancel failed: "+e.message,true)}};
+$("#xfCancel").onclick=async()=>{try{await xfApi("api/flash/cancel")}catch(e){toast("cancel failed: "+e.message,true)}};
 renderFlash();
 
 // ---- settings
@@ -430,7 +437,7 @@ function field(id,label,type,val){
 }
 async function loadConfig(){
   try{
-    const r=await fetch("/api/config");const c=await r.json();
+    const r=await fetch("api/config");const c=await r.json();
     let h="";
     for(const [sec,title,fs] of CFG){h+=`<fieldset><legend>${title}</legend><div class="form">`+fs.map(([k,l,t])=>field(`c_${sec}_${k}`,l,t,c[sec][k])).join("")+"</div></fieldset>"}
     c.amps.forEach((a,i)=>{h+=`<fieldset><legend>Amplifier ${i+1}</legend><div class="form">`+AMPF.map(([k,l,t])=>field(`c_amp${i}_${k}`,l,t,a[k])).join("")+"</div></fieldset>"});
@@ -445,7 +452,7 @@ $("#cfgSave").onclick=async e=>{
   for(const [sec,,fs] of CFG){c[sec]={};for(const [k,,t] of fs)c[sec][k]=readField(`c_${sec}_${k}`,t)}
   c.amps=[];for(let i=0;i<+$("#cfgForm").dataset.amps;i++){const a={};for(const [k,,t] of AMPF)a[k]=readField(`c_amp${i}_${k}`,t);c.amps.push(a)}
   try{
-    const r=await fetch("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)});
+    const r=await fetch("api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)});
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     toast(j.rebootRequired?"Saved. Reboot to apply the network settings.":"Saved");
     loadConfig();
@@ -455,12 +462,12 @@ $("#cfgSave").onclick=async e=>{
 // ---- system
 async function loadInfo(){
   try{
-    const j=await (await fetch("/api/info")).json();
+    const j=await (await fetch("api/info")).json();
     const rows=[["Firmware",j.firmware],["Board",j.board],["Hostname",j.hostname],["IP",j.ip],["Network",j.network],["MQTT",j.mqtt],["Uptime",Math.floor(j.uptime/3600)+" h "+Math.floor(j.uptime%3600/60)+" min"],["Free heap",j.heap+" bytes"]];
     $("#sysInfo").innerHTML=rows.map(([k,v])=>`<div><label>${k}</label>${esc(v)}</div>`).join("");
   }catch(e){toast("cannot load status",true)}
 }
-$("#reboot").onclick=async()=>{if(!confirm("Reboot the bridge?"))return;await fetch("/api/reboot",{method:"POST"});toast("Rebooting…");setTimeout(()=>location.reload(),8000)};
+$("#reboot").onclick=async()=>{if(!confirm("Reboot the bridge?"))return;await fetch("api/reboot",{method:"POST"});toast("Rebooting…");setTimeout(()=>location.reload(),8000)};
 $("#fwGo").onclick=()=>{
   const f=$("#fwFile").files[0];if(!f){toast("choose firmware.bin first",true);return}
   if(!confirm(`Install ${f.name} (${f.size} bytes)? Any network TX is released.`))return;
@@ -472,7 +479,7 @@ $("#fwGo").onclick=()=>{
     if(x.status===200){toast("Update installed, rebooting…");setTimeout(()=>location.reload(),15000)}
     else toast("update failed: "+(j.error||x.status),true)};
   x.onerror=()=>toast("upload failed",true);
-  x.open("POST","/api/update");x.send(fd);
+  x.open("POST","api/update");x.send(fd);
 };
 
 connect();

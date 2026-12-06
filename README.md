@@ -84,23 +84,6 @@ map $http_upgrade $connection_upgrade {
 }
 ```
 
-**Apache** (2.4) needs `mod_proxy`, `mod_proxy_http` and `mod_proxy_wstunnel`
-(`a2enmod proxy proxy_http proxy_wstunnel`). Restart Apache fully after enabling the modules
-(`systemctl restart apache2`); a reload is not enough for the WebSocket to work.
-
-```apache
-RedirectMatch ^/openxpa$ /openxpa/
-
-# the WebSocket rule must come before the general one
-ProxyPass        /openxpa/ws ws://openxpa.local/ws
-ProxyPass        /openxpa/   http://openxpa.local/
-ProxyPassReverse /openxpa/   http://openxpa.local/
-```
-
-From Apache 2.4.47 on, a single rule works as well:
-`ProxyPass /openxpa/ http://openxpa.local/ upgrade=websocket`. Apache passes the `Authorization`
-header on and streams uploads by default; raise `LimitRequestBody` if you set it lower than 8 MB.
-
 Use the bridge's IP address in `proxy_pass` if the proxy cannot resolve `openxpa.local` (mDNS).
 REST clients then use `https://example.org/xpa/api/...`; the WebSocket is `wss://example.org/xpa/ws`.
 MQTT does not go through the proxy.

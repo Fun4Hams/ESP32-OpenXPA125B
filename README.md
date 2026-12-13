@@ -4,7 +4,7 @@ Network bridge for the OpenXPA125B CAT protocol (Xiegu XPA125B amplifier).
 One ESP32 talks to up to 2 amplifiers (3 on ESP32-S3) over their CAT jacks (115200 8N1) and
 makes them available over IP.
 
-**Status: 0.1.7.** CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
+**Status: 0.1.9.** CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
 WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/api.md)), firmware
 update over the network for the bridge and for the amplifiers (XMODEM-1K to the XPA125B bootloader),
 and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
@@ -28,6 +28,19 @@ Open `http://openxpa.local/` (or the IP) and log in. Tabs:
   which then sends it to the amp's bootloader with XMODEM-1K over the CAT port (see below).
 * **Settings:** network, login, network TX on/off, MQTT and Home Assistant discovery, pins of every port.
 * **System:** status, update of the bridge's own firmware (upload `firmware.bin`), reboot.
+
+![Amplifiers tab: amp 1 transmitting on 20 m, amp 2 idle on 40 m](docs/images/web-amplifiers.png)
+
+*Amplifiers tab with two amps: amp 1 is keyed by the radio on 20 m (96 W out from 8.6 W drive, SWR 1.18, 17.9 A
+at 13.4 V, fan at 42 %), amp 2 is idle on 40 m. Rendered from `web/index.html` with mocked data, not from a real amplifier.*
+
+![CAT console tab](docs/images/web-cat-console.png)
+
+*CAT console: raw commands to one amp (here `ID`, `FV`, `MT`, `ST`, `TR`, `FR`).*
+
+<img src="docs/images/web-phone.png" alt="Amplifiers tab on a phone" width="300">
+
+*The same page on a phone (390 px wide): tabs scroll sideways, meters and buttons wrap.*
 
 The page is `web/index.html`. `scripts/embed_web.py` gzips it into `include/web_index.h` at every
 build, so it is part of the firmware and of every update; no file system upload is needed.
@@ -130,6 +143,41 @@ Put a 1 kΩ resistor in series with each ESP RX line: when the amp is on and the
 line can otherwise feed the ESP32 through its pin and stop it from booting. On a DevKit this showed up with
 GPIO26 (an RTC pin), which is why amp 1 moved to GPIO18/19.
 
+## Wiring the 3.5 mm CAT jack
+
+Each amplifier needs three wires from its rear "CI-V" jack (a 3.5 mm stereo / TRS socket) to one UART of the
+ESP32. Both sides use 3.3 V logic, so no level shifter is needed; only the 1 kΩ series resistor in the ESP RX line.
+
+| Plug contact | Amplifier signal (STM32) | ESP32 side |
+|---|---|---|
+| Tip | amp TX, data out (PB10, USART3 TX) | → 1 kΩ → ESP **RX** pin |
+| Ring | amp RX, data in (PB11, USART3 RX) | ← ESP **TX** pin |
+| Sleeve | GND | GND |
+
+The amp's TX idles high (about 3.3 V between tip and sleeve with the amp on), which is a quick check of a
+self-made cable. A swapped TX/RX does no harm with 3.3 V on both sides and the 1 kΩ resistor: the amp simply
+does not answer (`offline` on the web page).
+
+Do not connect the radio's own CI-V or CAT line to this jack at the same time; the bridge is the only CAT
+master. PTT, band voltage and ALC stay on the ACC socket as before.
+
+**ESP32 DevKit** (`esp32dev`), two amps:
+
+![Wiring: ESP32 DevKit to two XPA125B](docs/images/wiring-esp32dev.svg)
+
+**Olimex ESP32-POE** (`esp32-poe`), two amps, Ethernet. Amp 1 on the UEXT connector (pin 2 GND, pin 3 TX,
+pin 4 RX), amp 2 on EXT2:
+
+![Wiring: Olimex ESP32-POE to two XPA125B](docs/images/wiring-esp32-poe.svg)
+
+**ESP32-S3 DevKitC-1** (`esp32s3`), three amps:
+
+![Wiring: ESP32-S3 to three XPA125B](docs/images/wiring-esp32s3.svg)
+
+All grounds are common: every amp's sleeve goes to an ESP32 GND pin. With the amps on one supply and the ESP32
+powered from a USB port of a computer that is grounded elsewhere, keep the CAT cables short and avoid ground loops
+through the shack.
+
 The pins are saved in the configuration once it has been written, so a board that already has a
 configuration keeps its old pins after a firmware update. Change them on the console with
 `port <n> <uart> <rx> <tx>` (e.g. `port 1 1 18 19`) or with `factory-reset`.
@@ -180,6 +228,7 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 | `tools/bridge_test.py` | network test of a running bridge |
 | `tools/flasher_test/` | host test of the XMODEM-1K firmware update sender against the emulator |
 | `docs/testing.md` | how to test |
+| `docs/images/` | web page screenshots and wiring diagrams (SVG) |
 | `docs/cat-protocol.md` | CAT protocol of the amplifier firmware |
 
 ## Changes and license

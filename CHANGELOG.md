@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.9
+* README: screenshots of the web page (amplifiers tab with one amp transmitting and one idle, CAT console),
+  rendered from `web/index.html` with mocked data.
+* README: *Wiring the 3.5 mm CAT jack* section with a tip/ring/sleeve table and wiring diagrams
+  (`docs/images/wiring-*.svg`) for the ESP32 DevKit (2 amps), Olimex ESP32-POE (2 amps) and ESP32-S3 (3 amps).
+  Pinout: tip = amp TX (PB10), ring = amp RX (PB11), sleeve = GND.
+* Web page: narrow screens (phones) work: the tabs move under the title and scroll sideways, the cards
+  use the full width, and the CAT TX timeout / LCD light / power off row wraps instead of running off the card.
+
 ## 0.1.8
 * Web page works behind a reverse proxy under a sub-path (e.g. `https://example.org/xpa/`): all API, upload and
   WebSocket URLs are relative now, and the page adds a missing trailing slash (`/xpa` -> `/xpa/`) itself.

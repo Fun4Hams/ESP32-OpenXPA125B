@@ -23,7 +23,7 @@ nav button.on{background:var(--line);color:var(--text)}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);display:inline-block}
 .dot.ok{background:var(--ok)}
 main{padding:16px;max-width:1300px;margin:0 auto}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .card h2{font-size:16px;margin:0;display:flex;align-items:center;gap:8px}
 .badge{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--line);color:var(--dim);font-weight:500}
@@ -67,6 +67,18 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:
 progress{width:100%}
 ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
 .status{margin-top:10px;min-height:1.4em}
+/* Narrow screens (phones): tabs scroll sideways under the title, button rows wrap */
+@media (max-width:700px){
+header{flex-wrap:wrap;gap:6px 10px;padding:8px 12px}
+nav{margin-left:0;width:100%;overflow-x:auto;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{white-space:nowrap;padding:6px 10px;flex:0 0 auto}
+main{padding:10px}
+.card{padding:12px}
+.row2{flex-wrap:wrap}
+.row2>*{flex:1 1 90px!important;min-width:0}
+}
+@media (max-width:380px){.meters,.ctl{grid-template-columns:repeat(2,1fr)}.meters .w2{grid-column:span 1}}
 </style>
 </head>
 <body>

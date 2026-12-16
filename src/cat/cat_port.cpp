@@ -38,7 +38,7 @@ static bool isErrorReply(const String &l) {
 // Use the core's own UART objects for UART1/2 so there is only one
 // HardwareSerial per UART. UART0 is only handed out when the console runs on
 // native USB (ESP32-S3), otherwise it is the console itself.
-static HardwareSerial *uartObject(int n) {
+HardwareSerial *uartObject(int n) {
   switch (n) {
     case 1: return &Serial1;
 #if SOC_UART_NUM > 2
@@ -62,11 +62,15 @@ static bool isFlashPin(int p) {
 #endif
 }
 
+bool uartPinsValid(int uart, int rxPin, int txPin) {
+  return uartObject(uart) && rxPin >= 0 && txPin >= 0 && rxPin != txPin && GPIO_IS_VALID_GPIO(rxPin) &&
+         GPIO_IS_VALID_OUTPUT_GPIO(txPin) && !isFlashPin(rxPin) && !isFlashPin(txPin);
+}
+
 bool CatPort::begin(int uart, int rxPin, int txPin, uint16_t pollMs) {
   end();
   HardwareSerial *s = uartObject(uart);
-  if (!s || rxPin < 0 || txPin < 0 || rxPin == txPin || !GPIO_IS_VALID_GPIO(rxPin) ||
-      !GPIO_IS_VALID_OUTPUT_GPIO(txPin) || isFlashPin(rxPin) || isFlashPin(txPin)) {
+  if (!uartPinsValid(uart, rxPin, txPin)) {
     Serial.printf("[cat%u] invalid UART/pins (uart %d rx %d tx %d), port not started\n", index_ + 1, uart,
                   rxPin, txPin);
     return false;
@@ -175,11 +179,31 @@ bool CatPort::send(const String &raw, CatCallback cb, bool urgent) {
     notify(CH_STATUS);
   }
 
-  Pending p{cmd, cb, false};
-  if (urgent)
-    queue_.push_front(p);
-  else
+  // Keying: only the newest TX1/TX0 counts. A TX1 or TX0 that is still
+  // waiting would otherwise be sent after this one and undo it (key the amp
+  // again after a release).
+  if (cmd == "TX1;" || cmd == "TX0;") {
+    for (auto it = queue_.begin(); it != queue_.end();) {
+      if (it->cmd == "TX1;" || it->cmd == "TX0;") {
+        CatCallback old = it->cb;
+        String oc = it->cmd;
+        it = queue_.erase(it);
+        if (old) old({CatStatus::Rejected, oc, "", ""});
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  Pending p{cmd, cb, false, urgent};
+  if (urgent) {
+    // before normal commands, but after urgent ones queued earlier (in order)
+    auto it = queue_.begin();
+    while (it != queue_.end() && it->urgent) ++it;
+    queue_.insert(it, p);
+  } else {
     queue_.push_back(p);
+  }
   return true;
 }
 
@@ -199,7 +223,7 @@ void CatPort::handleTxHold() {
 void CatPort::schedulePolls() {
   if (!pollQ_.empty()) return;
   uint32_t now = millis();
-  auto add = [&](const char *c) { pollQ_.push_back({String(c), nullptr, true}); };
+  auto add = [&](const char *c) { pollQ_.push_back({String(c), nullptr, true, false}); };
 
   if (!state_.online) {
     if (now - lastProbe_ >= POLL_OFFLINE_MS) {

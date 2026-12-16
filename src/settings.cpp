@@ -19,6 +19,7 @@ void Settings::setDefaults() {
     amps[i].txPin = kDefaultPins[i][2];
     amps[i].enabled = amps[i].rxPin >= 0 && amps[i].txPin >= 0;
   }
+  for (int i = 0; i < XPA_MAX_RIGS; i++) rigs[i].name = "Radio " + String(i + 1);
 }
 
 bool Settings::load() {
@@ -94,6 +95,31 @@ void Settings::toJson(JsonObject o, bool inc) const {
     ao["rxPin"] = amps[i].rxPin;
     ao["txPin"] = amps[i].txPin;
     ao["pollMs"] = amps[i].pollMs;
+    ao["rig"] = amps[i].rig;
+    ao["followBand"] = amps[i].followBand;
+    ao["followTx"] = amps[i].followTx;
+  }
+
+  JsonArray r = o["rigs"].to<JsonArray>();
+  for (int i = 0; i < XPA_MAX_RIGS; i++) {
+    const RigConfig &c = rigs[i];
+    JsonObject ro = r.add<JsonObject>();
+    ro["name"] = c.name;
+    ro["type"] = c.type;
+    ro["transport"] = c.transport;
+    ro["host"] = c.host;
+    ro["port"] = c.port;
+    ro["uart"] = c.uart;
+    ro["rxPin"] = c.rxPin;
+    ro["txPin"] = c.txPin;
+    ro["baud"] = c.baud;
+    ro["invert"] = c.invert;
+    char a[4];
+    snprintf(a, sizeof(a), "%02X", c.civAddr);
+    ro["civAddr"] = a;
+    ro["channel"] = c.channel;
+    ro["listenOnly"] = c.listenOnly;
+    ro["pollMs"] = c.pollMs;
   }
 }
 
@@ -153,6 +179,48 @@ void Settings::fromJson(JsonObjectConst o) {
       take(ao, "txPin", c.txPin);
       take(ao, "pollMs", c.pollMs);
       c.pollMs = constrain(c.pollMs, 100, 10000);
+      take(ao, "rig", c.rig);
+      if (c.rig > XPA_MAX_RIGS) c.rig = 0;
+      take(ao, "followBand", c.followBand);
+      take(ao, "followTx", c.followTx);
+    }
+  }
+  JsonArrayConst ra = o["rigs"];
+  if (!ra.isNull()) {
+    int i = 0;
+    for (JsonObjectConst ro : ra) {
+      if (i >= XPA_MAX_RIGS) break;
+      RigConfig &c = rigs[i++];
+      takeStr(ro, "name", c.name);
+      takeStr(ro, "type", c.type);
+      c.type.toLowerCase();
+      takeStr(ro, "transport", c.transport);
+      c.transport.toLowerCase();
+      if (c.transport != "serial") c.transport = "tcp";
+      takeStr(ro, "host", c.host);
+      c.host.trim();
+      take(ro, "port", c.port);
+      take(ro, "uart", c.uart);
+      take(ro, "rxPin", c.rxPin);
+      take(ro, "txPin", c.txPin);
+      take(ro, "baud", c.baud);
+      take(ro, "invert", c.invert);
+      // CI-V address: hex text ("94", "0x94", "94h") or a number
+      if (ro["civAddr"].is<const char *>()) {
+        String a = ro["civAddr"].as<const char *>();
+        a.trim();
+        a.toLowerCase();
+        if (a.startsWith("0x")) a.remove(0, 2);
+        if (a.endsWith("h")) a.remove(a.length() - 1);
+        c.civAddr = (uint8_t)strtoul(a.c_str(), nullptr, 16);
+      } else if (ro["civAddr"].is<int>()) {
+        c.civAddr = (uint8_t)ro["civAddr"].as<int>();
+      }
+      take(ro, "channel", c.channel);
+      take(ro, "listenOnly", c.listenOnly);
+      take(ro, "pollMs", c.pollMs);
+      c.pollMs = constrain(c.pollMs, 50, 10000);
+      if (c.baud > 1000000) c.baud = 0;
     }
   }
   if (hostname.isEmpty()) hostname = DEFAULT_HOSTNAME;

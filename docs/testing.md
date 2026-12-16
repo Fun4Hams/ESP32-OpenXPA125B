@@ -79,6 +79,31 @@ It checks the update via `UP1` and token, the manual update mode with rejected b
 before anything is erased. ArduinoJson is taken from `.pio/libdeps` after the first PlatformIO build, or from
 `ARDUINOJSON=/path/to/ArduinoJson/src`.
 
+## Radio links (`tools/rig_test/run.sh`, `tools/rig_sim.py`)
+
+`tools/rig_test/run.sh` builds the radio protocol code (`src/rig/rig_proto.cpp`) on the host and runs
+
+1. a unit test of every type (rigctld, TCI with its WebSocket framing, Flex, N1MM, Kenwood, Yaesu, CI-V,
+   FT-817): frequencies, TX, split, errors, listen only, CI-V echo and address learning, and
+2. every type over real sockets against the simulated radio: the frequency goes to 7.074 MHz, TX on, TX
+   off, 21.074 MHz, and each type must report all of it.
+
+Needs g++ (or clang++) and python3, no PlatformIO. `tools/rig_test/rig_probe` (built by the script) runs one
+type against any server and prints what it reports, e.g. against a real rigctld:
+`rig_probe rigctld 192.168.1.20 4532 30`.
+
+`tools/rig_sim.py` simulates one radio in every protocol at once, to test a running bridge without a radio:
+
+```sh
+python3 tools/rig_sim.py --all --n1mm <bridge-ip>:12060
+```
+
+serves rigctld on 4532, Flex on 4992, TCI on 40001, Kenwood on 4600, Yaesu on 4601, CI-V on 4602 and
+FT-817 on 4603 (TCP), and sends N1MM RadioInfo to the bridge. Point a radio link at the computer's IP
+and the port, then type `14.074`, `7.1`, `tx`, `rx` or `sweep` (all bands, with a short TX on each) and
+watch the amp follow. With a USB serial adapter (3.3 V) on the radio UART, `--serial /dev/ttyUSB0
+--serial-dialect civ --baud 19200` (needs `pip install pyserial`) tests a serial link.
+
 ## Suggested checks with real amplifiers
 
 1. `status` on the serial console: every amp `online` with plausible voltage and temperature.
@@ -90,5 +115,8 @@ before anything is erased. ArduinoJson is taken from `.pio/libdeps` after the fi
 5. MQTT / Home Assistant: enable in Settings, check the device appears and the switches work.
 6. Fan and backlight (OpenXPA125B 0.2.8 or later): the fan values follow the heatsink temperature, the
    *LCD light* button switches the amp's backlight.
-7. Amplifier firmware update: flash the current `.xgf` again on the *XPA firmware* tab and check that the amp
+7. Radio link: follow a radio (or `rig_sim.py`) with band follow on, change bands on the radio, and check
+   that the amp follows only while nothing is keyed and that the web page warns while the bands differ.
+   Try PTT follow only into a dummy load, at low power.
+8. Amplifier firmware update: flash the current `.xgf` again on the *XPA firmware* tab and check that the amp
    starts and comes back online on the bridge.

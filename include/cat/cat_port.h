@@ -23,6 +23,11 @@ enum class CatStatus : uint8_t {
 };
 
 const char *catStatusName(CatStatus s);
+
+// The core's UART object for UART n (nullptr if n is not available, e.g.
+// UART0 while it is the console) and a check of UART and pins.
+HardwareSerial *uartObject(int n);
+bool uartPinsValid(int uart, int rxPin, int txPin);
 const char *catErrorText(const String &reply);  // "?;" -> "syntax error" ...
 
 struct CatResult {
@@ -73,6 +78,7 @@ class CatPort {
     String cmd;
     CatCallback cb;
     bool poll;
+    bool urgent;
   };
 
   void startNext();

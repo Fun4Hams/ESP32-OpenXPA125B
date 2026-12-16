@@ -14,6 +14,7 @@ enum AmpChange : uint32_t {
   CH_TUNE = 1 << 5,      // TU, TR
   CH_DEBUG = 1 << 6,     // RA, RL
   CH_FAN = 1 << 7,       // FP, FR
+  CH_RADIO = 1 << 8,     // the radio this amp follows (frequency, TX, band mismatch)
 };
 
 struct AmpMeters {

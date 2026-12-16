@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.2.2
+* Settings page redesigned: a side menu (Network, Login & TX, MQTT, each amplifier and radio, with a short
+  status such as the radio's name or "off"), fields in titled groups with hints, switches instead of
+  checkboxes, and only the fields that apply (static IP only without DHCP, MQTT details only when enabled,
+  radio fields by type and connection, PTT follow options only when a radio is chosen). A save bar at the
+  bottom shows unsaved changes; Discard reverts them. On phones the menu scrolls sideways above the form.
+
+## 0.2.1
+* Radio links: a radio could flicker offline for a moment when data arrived in the same millisecond the
+  online check ran (time difference wrapped around). With PTT follow that released the amp in the middle
+  of a transmission (TCI: `radio offline`, `TX0`, `radio online`).
+* TCI: the bridge pings the server every 10 s and reconnects when it gets no answer for 30 s or the
+  WebSocket fails (before, a broken WebSocket stayed connected without data); valid 16 byte handshake key.
+* CAT keying fix: urgent commands were queued in reverse order, so a `TX1` and a `TX0` sent shortly after
+  each other could reach the amp as `TX0`, `TX1` and leave it keyed (until the amp's timeout). Urgent
+  commands now keep their order, and a new `TX1`/`TX0` drops any older one that is still waiting.
+* PTT follow logs why it keys and releases (`[follow] amp1 TX0, radio RX`), the amp's answer with its delay,
+  protection trips while keyed by the radio, and every TX/RX change of a radio (`[rig1] TX at ... ms`).
+* Web page: the radio line says `PTT follow off`, and a note shows while the radio transmits and the amp is
+  not keyed.
+
+## 0.2.0
+* Radio links: the bridge reads frequency and TX state from radios and SDR programs, and each amplifier
+  can follow one of them ([docs/radios.md](docs/radios.md)). Types: Hamlib `rigctld` (also wfview, SDR++,
+  GQRX, SDRangel), TCI (WebSocket: ExpertSDR, Thetis, AetherSDR), FlexRadio SmartSDR API, N1MM RadioInfo
+  UDP (N1MM+, DXLab, Log4OM), external (REST/MQTT/console), and Kenwood/Elecraft, Yaesu, Icom/Xiegu CI-V and
+  Yaesu FT-817 CAT, each on a free UART or over TCP, optionally listen only.
+* Band follow: `BN` when the radio changes band, only while neither the amp nor the radio transmits and after
+  the frequency stayed in the band for 0.3 s.
+* PTT follow (off by default, needs network TX allowed): `TX1`/`TX0` with the radio, never when the amp is on
+  another band than the radio.
+* Band mismatch: in the amp's state (`radio.bandMismatch`), on the web page and in Home Assistant.
+* REST `/api/rigs`, WebSocket `rig` messages, MQTT `rigN/state` and `rigN/set`; amp state gets `radio`;
+  Home Assistant *Radio frequency* and *Band mismatch*; console `status` lists the links, `rig <n> <freq>`.
+* Settings: *Radio n* sections (fields shown by type) and *Follows radio*, *Follow the radio's band*,
+  *Key with the radio* per amplifier. A UART that an enabled amp uses is never given to a radio.
+* `tools/rig_sim.py` (simulated radio in every protocol) and `tools/rig_test/` (host test of all protocols,
+  also over sockets against the simulator).
+
 ## 0.1.9
 * README: screenshots of the web page (amplifiers tab with one amp transmitting and one idle, CAT console),
   rendered from `web/index.html` with mocked data.

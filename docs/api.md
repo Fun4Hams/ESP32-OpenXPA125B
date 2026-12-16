@@ -20,6 +20,9 @@ Amplifiers are numbered from 1. Values are in physical units; `null` means not k
   "meters": {"powerIn": 4.2, "powerOut": 98.5, "swrIn": 1.05, "swrOut": 1.21,
              "temp": 38.5, "current": 15.2, "voltage": 13.62, "alc": 2730},
   "fan": {"duty": 35.0, "pwm": 1750, "rpm": 2100, "tacho": 70.0},
+  "radio": {"rig": 1, "name": "IC-7300", "type": "civ", "online": true, "freq": 14074000,
+            "band": "20m", "tx": false, "mode": null, "followBand": true, "followTx": false,
+            "bandMismatch": false, "keyedByRadio": false, "action": "band 20m (14.074000 MHz)"},
   "stats": {"replies": 1234, "timeouts": 0, "lastSeenMs": 120}
 }
 ```
@@ -29,6 +32,11 @@ speed from the tacho (2 pulses per revolution) and `tacho` the tacho pulses per 
 `duty` above 0 means the fan is blocked or its tacho is not connected. `backlight` is the LCD backlight
 (`BL`). Amps with OpenXPA125B older than 0.2.8 do not know these commands: the values stay `null`.
 `flashing` is true while the port is used for a firmware update of this amp (it is then offline for CAT).
+
+`radio` is the radio link the amp follows (see [radios.md](radios.md)); `{"rig": 0}` when it follows none.
+`freq` is the radio's transmit frequency in Hz, `band` its amplifier band (`null` outside the amp's bands),
+`bandMismatch` is true while radio and amp are online and on different bands, `keyedByRadio` while the bridge
+keeps the amp keyed for the radio (PTT follow), and `action` the last thing the bridge did for it.
 
 `trip` is set when one of the protection flags (bits 0, 1, 3, 4, 5, 6 of `ST`) is set,
 `warning` for high power or over temperature. `tune.state` is `none`, `ok`, `running`, `failed`
@@ -77,8 +85,11 @@ sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `T
 | POST | `/api/amps/<n>/tx` | `{"on": true}` (TX1) / `{"on": false}` (TX0) | `{"ok", "results", "catTx", "txHold", "txTimeout"}` |
 | DELETE | `/api/amps/<n>/tx` | | TX0 |
 | POST | `/api/amps/<n>/cat` | `{"cmd": "RA;"}` | `{"cmd", "status", "reply"}` |
+| GET | `/api/rigs` | | array of all radio links, see below |
+| GET | `/api/rigs/<n>` | | radio link n |
+| POST | `/api/rigs/<n>` | `{"freq": 14074000, "tx": false}` (`freq` also as `"14.074"` MHz or `14074` kHz) | feeds a link of type `external`; 409 for other types |
 | GET | `/api/config` | | configuration (passwords empty) |
-| PUT | `/api/config` | partial configuration | saved; amps and MQTT are restarted at once, `rebootRequired` for network changes |
+| PUT | `/api/config` | partial configuration | saved; amps, radio links and MQTT are restarted at once, `rebootRequired` for network changes |
 | POST | `/api/reboot` | | |
 | POST | `/api/update` | multipart form with `firmware.bin` | installs the bridge firmware and reboots; any network TX is released first |
 | POST | `/api/flash/image` | multipart form with the amp's `.xgf` file | stores it on the bridge: `{"ok", "flash"}` |
@@ -140,6 +151,24 @@ curl -u admin:admin -d '{"amp":1,"enterUpdateMode":true}' http://openxpa.local/a
 curl -u admin:admin http://openxpa.local/api/flash
 ```
 
+### Radio links
+
+```json
+{"rig": 1, "name": "IC-7300", "type": "civ", "transport": "serial", "active": true, "connected": true,
+ "online": true, "freq": 14074000, "band": "20m", "tx": false, "mode": null,
+ "status": "UART2 at 19200 baud", "lastDataMs": 120, "amps": [1]}
+```
+
+`connected`: TCP connection up, UART open or UDP port open. `online`: the radio answered recently (polled
+types: within 4 poll intervals, at least 3 s; TCI and Flex: while connected; N1MM, external and listen only:
+within 15 minutes). `status` is the last message (connect errors, unsupported commands). `amps` are the amps
+that follow this link.
+
+Configuration (`/api/config`): each entry of `amps` has `rig` (0 = none, 1…), `followBand` and `followTx`;
+`rigs` is an array with `name`, `type` (`none`, `rigctld`, `tci`, `flex`, `n1mm`, `external`, `kenwood`,
+`yaesu`, `civ`, `ft817`), `transport` (`tcp` or `serial`), `host`, `port`, `uart`, `rxPin`, `txPin`, `baud`,
+`invert`, `civAddr` (hex text), `channel`, `listenOnly` and `pollMs`. See [radios.md](radios.md).
+
 ## WebSocket `/ws`
 
 Login: browsers do not send basic auth on the WebSocket handshake, so get a token with
@@ -147,8 +176,9 @@ Login: browsers do not send basic auth on the WebSocket handshake, so get a toke
 Clients that send an `Authorization: Basic ...` header on the handshake are accepted too.
 
 On connect the server sends `{"type":"info", ...}`, one `{"type":"state","amp":n,"state":{...}}`
-per amp and `{"type":"flash","flash":{...}}` (amplifier firmware update status). After that a state message
-is sent whenever something changes (meters and fan at most every 200 ms per amp, everything else at once),
+per amp, one `{"type":"rig","rig":n,"state":{...}}` per radio link and `{"type":"flash","flash":{...}}`
+(amplifier firmware update status). Radio link messages follow every change, at most 5 times a second. After that a state message
+is sent whenever something changes (meters, fan and the followed radio's frequency at most every 200 ms per amp, everything else at once),
 and a flash message at most 4 times a second while the update status changes.
 
 Requests (the `id` is echoed in the answer):
@@ -178,6 +208,8 @@ Configure under `mqtt` in `/api/config` (`enabled`, `host`, `port`, `user`, `pas
 | `base/ampN/result` | out | results of set commands, or `{"ok":false,"error":...}` |
 | `base/ampN/tx` | in | `ON` = TX1 (held until `OFF`), `OFF` = TX0 |
 | `base/ampN/cat` | in | raw CAT command; answer on `base/ampN/cat/reply` |
+| `base/rigN/state` | out, retained | radio link N as in `/api/rigs/<n>`, at most 4 times a second |
+| `base/rigN/set` | in | link of type `external`: a frequency (`14.074`, `14074`, `14074000`) or `{"freq":14074000,"tx":false}`; errors on `base/rigN/result` |
 
 Send commands **without** the retain flag. Retained commands would be repeated at every reconnect
 (a retained `tx` `ON` would key the amp each time the bridge restarts), so the bridge ignores every
@@ -188,7 +220,7 @@ retained message); the serial console logs `ignoring retained command`.
 
 With `mqtt.haDiscovery` set, each enabled amp appears as a device (prefix `mqtt.haPrefix`,
 default `homeassistant`): sensors for output/input power, SWR, temperature, current, voltage,
-fan PWM, fan speed, ALC, tune result and faults; binary sensors for keyed, PA in line, protection trip and
-warning; switches for PA, ATU and LCD backlight; selects for band and band mode; a number for the CAT TX timeout; and
+fan PWM, fan speed, ALC, tune result, faults and the followed radio's frequency; binary sensors for keyed, PA in line,
+protection trip, warning and band mismatch; switches for PA, ATU and LCD backlight; selects for band and band mode; a number for the CAT TX timeout; and
 buttons for tune and power off. Network TX and the amplifier firmware update are deliberately not exposed in Home Assistant or MQTT.
 Switching discovery off removes the entities again.

@@ -8,6 +8,8 @@
 //   base/ampN/tx                ON = TX1 (held by the bridge until OFF), OFF = TX0
 //   base/ampN/cat               raw CAT command, answer on base/ampN/cat/reply
 //   base/ampN/result            results of set commands (JSON)
+//   base/rigN/state             radio link N: frequency, band, TX, status (JSON, retained)
+//   base/rigN/set               radio of type "external": {"freq":14074000,"tx":false} or a frequency
 // Optional Home Assistant discovery under <haPrefix>/...
 #pragma once
 #include <Arduino.h>

@@ -12,6 +12,7 @@
 #include "config.h"
 #include "mqtt_bridge.h"
 #include "net_manager.h"
+#include "rigs.h"
 #include "settings.h"
 #include "web_index.h"
 #include "xpa_flasher.h"
@@ -24,6 +25,8 @@ static AsyncWebSocket ws("/ws");
 static std::atomic<uint32_t> dirty[XPA_MAX_AMPS];
 static uint32_t lastPush[XPA_MAX_AMPS];
 static std::atomic<bool> reinitAmps{false};
+static std::atomic<uint32_t> rigDirty{0};
+static uint32_t lastRigPush = 0;
 static String wsToken;  // random per boot, handed out by /api/wstoken
 static std::atomic<bool> rebootAt{false};
 static uint32_t rebootRequestedMs = 0;
@@ -31,6 +34,7 @@ static uint32_t rebootRequestedMs = 0;
 #define WS_METER_INTERVAL_MS 200  // meter updates per amp at most every 200 ms
 
 bool rebootPending() { return rebootAt; }
+void reinitPorts() { reinitAmps = true; }
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -60,6 +64,7 @@ static void infoToJson(JsonObject o) {
   o["uptime"] = millis() / 1000;
   o["heap"] = ESP.getFreeHeap();
   o["amps"] = XPA_MAX_AMPS;
+  o["rigs"] = XPA_MAX_RIGS;
   o["ip"] = net.ip().toString();
   o["network"] = net.statusText();
   o["mqtt"] = mqtt::statusText();
@@ -263,6 +268,46 @@ static void handleApi(AsyncWebServerRequest *req) {
       return;
     }
     handleAmp(req, i, sub, body);
+  } else if (url == "/api/rigs" && m == HTTP_GET) {
+    AppLock l;
+    JsonArray a = doc.to<JsonArray>();
+    for (int r = 0; r < XPA_MAX_RIGS; r++) rigs.rigToJson(r, a.add<JsonObject>());
+    sendJson(req, 200, doc);
+  } else if (url.startsWith("/api/rigs/")) {
+    int r = url.substring(strlen("/api/rigs/")).toInt() - 1;
+    if (r < 0 || r >= XPA_MAX_RIGS) {
+      sendError(req, 404, "no such radio");
+      return;
+    }
+    if (m == HTTP_POST || m == HTTP_PUT || m == HTTP_PATCH) {
+      // radio of type external: {"freq": 14074000 | "14.074", "tx": true|false}
+      uint64_t hz = 0;
+      int tx = -1;
+      JsonVariantConst f = body["freq"];
+      if (f.is<const char *>()) hz = parseFreq(f.as<const char *>());
+      else if (!f.isNull()) hz = parseFreq(String(f.as<double>(), 6));
+      bool on;
+      if (!body["tx"].isNull()) {
+        if (!parseOnOff(body["tx"], on)) {
+          sendError(req, 400, "tx: expected true/false");
+          return;
+        }
+        tx = on;
+      }
+      if (!hz && tx < 0) {
+        sendError(req, 400, "expected {\"freq\": 14074000, \"tx\": false}");
+        return;
+      }
+      String err;
+      if (!rigs[r].setExternal(hz, tx, err)) {
+        sendError(req, 409, err);
+        return;
+      }
+      delay(5);  // let loop() pick the change up for the answer
+    }
+    AppLock l;
+    rigs.rigToJson(r, doc.to<JsonObject>());
+    sendJson(req, 200, doc);
   } else if (url == "/api/config" && m == HTTP_GET) {
     settings.toJson(doc.to<JsonObject>(), false);
     sendJson(req, 200, doc);
@@ -334,6 +379,7 @@ static void collectBody(AsyncWebServerRequest *req, uint8_t *data, size_t len, s
 //   {"type":"info", ...}                   on connect
 //   {"type":"state","amp":1,"state":{...}} on connect and on every change
 //   {"type":"result","id":..,"amp":1,"results":[...]}  answer to a request
+//   {"type":"rig","rig":1,"state":{...}}  radio link, on connect and on every change
 // Client -> server:
 //   {"id":7,"amp":1,"set":{"pa":true}}
 //   {"id":8,"amp":1,"tx":true}     TX1 (held by the bridge until TX0)
@@ -357,6 +403,22 @@ static void wsSendState(AsyncWebSocketClient *client, int i) {
 }
 
 static void wsSendFlash(AsyncWebSocketClient *client);
+
+static void wsSendRig(AsyncWebSocketClient *client, int r) {
+  JsonDocument doc;
+  doc["type"] = "rig";
+  doc["rig"] = r + 1;
+  {
+    AppLock l;
+    rigs.rigToJson(r, doc["state"].to<JsonObject>());
+  }
+  String out;
+  serializeJson(doc, out);
+  if (client)
+    client->text(out);
+  else
+    ws.textAll(out);
+}
 
 static void wsReply(uint32_t clientId, JsonDocument &doc) {
   String out;
@@ -460,6 +522,7 @@ static void onWsEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventTy
     serializeJson(doc, out);
     client->text(out);
     for (int i = 0; i < XPA_MAX_AMPS; i++) wsSendState(client, i);
+    for (int r = 0; r < XPA_MAX_RIGS; r++) wsSendRig(client, r);
     wsSendFlash(client);
   } else if (type == WS_EVT_DISCONNECT) {
     AppLock l;
@@ -573,6 +636,7 @@ static void wsSendFlash(AsyncWebSocketClient *client) {
 void begin() {
   for (int i = 0; i < XPA_MAX_AMPS; i++) dirty[i] = 0;
   amps.addListener([](uint8_t amp, uint32_t ch) { dirty[amp] |= ch; });
+  rigs.addListener([](int r) { rigDirty |= 1u << r; });
 
   ws.onEvent(onWsEvent);
   // Browsers (Chrome in particular) do not send HTTP basic auth on the
@@ -662,8 +726,12 @@ void loop() {
 
   // new port settings wait until a firmware transfer to an amp has ended
   if (!flasher::busy() && reinitAmps.exchange(false)) {
-    AppLock l;
-    amps.begin();
+    rigs.suspend();  // a UART may move between an amp and a radio
+    {
+      AppLock l;
+      amps.begin();
+    }
+    rigs.resume();
   }
 
   if (rebootAt && now - rebootRequestedMs > 500) {
@@ -674,7 +742,15 @@ void loop() {
 
   if (ws.count() == 0) {
     for (int i = 0; i < XPA_MAX_AMPS; i++) dirty[i] = 0;
+    rigDirty = 0;
     return;
+  }
+  // radio links, at most 5 times a second
+  if (rigDirty && now - lastRigPush >= 200 && ws.availableForWriteAll()) {
+    lastRigPush = now;
+    uint32_t d = rigDirty.exchange(0);
+    for (int r = 0; r < XPA_MAX_RIGS; r++)
+      if (d & (1u << r)) wsSendRig(nullptr, r);
   }
   // firmware transfer progress, at most 4 times a second
   static uint32_t flashVer = 0, flashPush = 0;
@@ -688,7 +764,7 @@ void loop() {
     uint32_t d = dirty[i];
     if (!d) continue;
     // anything but meters and fan goes out at once, those at most every 200 ms
-    bool urgent = d & ~(CH_METERS | CH_FAN);
+    bool urgent = d & ~(CH_METERS | CH_FAN | CH_RADIO);
     if (!urgent && now - lastPush[i] < WS_METER_INTERVAL_MS) continue;
     if (!ws.availableForWriteAll()) continue;
     dirty[i] = 0;

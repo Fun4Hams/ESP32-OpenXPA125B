@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ESP32-OpenXPA125B: makes the OpenXPA125B CAT protocol usable over IP.
-// Settings, network, one CAT driver per serial port, REST/WebSocket API, MQTT.
+// Settings, network, one CAT driver per serial port, radio links the amps
+// follow (band, PTT), REST/WebSocket API, MQTT.
 #include <Arduino.h>
 #include <LittleFS.h>
 #include "amps.h"
@@ -11,6 +12,7 @@
 #include "app_lock.h"
 #include "mqtt_bridge.h"
 #include "web_api.h"
+#include "rigs.h"
 #include "xpa_flasher.h"
 
 void setup() {
@@ -25,6 +27,7 @@ void setup() {
     AppLock l;
     amps.begin();
   }
+  rigs.begin();
   net.begin();
   webapi::begin();
   mqtt::begin();
@@ -35,6 +38,7 @@ void loop() {
   {
     AppLock l;
     amps.loop();
+    rigs.loop();
     flasher::loop();
   }
   net.loop();

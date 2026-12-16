@@ -5,6 +5,8 @@
 #include <Arduino.h>
 
 namespace webapi {
+// Restart amplifier ports and radio links from the settings (any task)
+void reinitPorts();
 void begin();
 void loop();                 // call from loop(): pushes state changes to WebSocket clients
 bool rebootPending();

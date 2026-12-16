@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "amp_json.h"
 #include "settings.h"
+#include "rigs.h"
 #include "xpa_flasher.h"
 
 const char *const kFlagNames[8] = {"high reverse power", "high SWR",       "high power",
@@ -99,6 +100,8 @@ void ampStateToJson(int i, JsonObject o) {
   putOrNull(fan, "pwm", s.fanCcr >= 0, s.fanCcr);
   putOrNull(fan, "rpm", s.fanRpm >= 0, s.fanRpm);
   putScaled(fan, "tacho", s.fanPulses, 10);    // pulses per second
+
+  rigs.ampRadioToJson(i, o["radio"].to<JsonObject>());
 
   JsonObject st = o["stats"].to<JsonObject>();
   st["replies"] = s.replies;

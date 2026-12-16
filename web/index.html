@@ -59,6 +59,42 @@ legend{padding:0 6px;color:var(--dim)}
 .form label{font-size:12px;color:var(--dim);display:block}
 .form label.cb{display:flex;align-items:center;gap:8px;color:var(--text);font-size:14px;padding-top:18px}
 .form label.cb input{width:auto}
+.sgrid{display:grid;grid-template-columns:200px 1fr;gap:16px;align-items:start;max-width:1000px}
+.snav{position:sticky;top:70px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px}
+.snh{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);padding:10px 10px 4px}
+.snav button{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;background:none;border:0;color:var(--text);font:inherit;padding:7px 10px;border-radius:6px;cursor:pointer}
+.snav button:hover{background:var(--bg)}
+.snav button.on{background:var(--acc);color:#fff}
+.snav button small{font-size:11px;color:var(--dim);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.snav button.on small{color:#dfe9ff}
+.snav button small:empty{display:none}
+.pane{display:none}.pane.on{display:block}
+.pane h2{margin:2px 0 12px;font-size:20px;font-weight:600}
+.grp{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px 16px;margin:0 0 14px}
+.grp h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+.grp .form{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.fw.wide{grid-column:1/-1}
+.form label{margin-bottom:3px}
+.hint{font-size:12px;color:var(--dim);margin-top:4px}
+label.sw{display:flex!important;align-items:center;gap:10px;cursor:pointer;color:var(--text)!important;font-size:14px!important;margin:0}
+label.sw input{position:absolute;opacity:0;width:1px;height:1px}
+label.sw .knob{flex:none;width:36px;height:20px;border-radius:10px;background:var(--line);position:relative;transition:background .15s}
+label.sw .knob::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+label.sw input:checked+.knob{background:var(--acc)}
+label.sw input:checked+.knob::after{left:18px}
+label.sw input:focus-visible+.knob{outline:2px solid var(--acc);outline-offset:2px}
+.savebar{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;justify-content:flex-end;max-width:1000px;margin-top:6px;padding:10px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.savebar span{margin-right:auto;color:var(--dim);font-size:14px}
+.savebar.dirty{border-color:var(--warn)}
+.savebar.dirty span{color:var(--warn)}
+.btn:disabled{opacity:.45;cursor:default}
+@media(max-width:720px){
+  .sgrid{grid-template-columns:1fr;gap:10px}
+  .snav{position:static;display:flex;overflow-x:auto;gap:4px;padding:4px}
+  .snh{display:none}
+  .snav button{width:auto;flex:none;padding:6px 12px}
+  .savebar{border-radius:0;margin:6px -10px 0}
+}
 .btn{background:var(--acc);border:0;color:#fff;border-radius:6px;padding:8px 16px;font:inherit;cursor:pointer}
 .btn.sec{background:var(--line)}
 pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;height:320px;overflow:auto;margin:10px 0 0;font-size:13px}
@@ -67,6 +103,11 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:
 progress{width:100%}
 ol.steps{padding-left:20px;margin:12px 0 0}ol.steps li{margin:4px 0}
 .status{margin-top:10px;min-height:1.4em}
+.radio{margin-top:10px;padding:6px 10px;background:var(--bg);border-radius:6px;font-size:13px;color:var(--dim)}
+.radio b{color:var(--text);font-variant-numeric:tabular-nums}
+.radio .rtx{color:var(--tx);font-weight:600}
+h3.sub{font-size:14px;color:var(--dim);font-weight:500;margin:20px 0 8px}
+.rig .big b{font-size:28px}
 /* Narrow screens (phones): tabs scroll sideways under the title, button rows wrap */
 @media (max-width:700px){
 header{flex-wrap:wrap;gap:6px 10px;padding:8px 12px}
@@ -95,7 +136,9 @@ main{padding:10px}
 </header>
 <main>
 <section id="amps" class="on"><div class="grid" id="ampGrid"><div class="card">Connecting…</div></div>
-  <div class="card" id="noAmps" style="display:none">No amplifier is enabled. Enable one under Settings.</div></section>
+  <div class="card" id="noAmps" style="display:none">No amplifier is enabled. Enable one under Settings.</div>
+  <h3 class="sub" id="rigTitle" style="display:none">Radios</h3>
+  <div class="grid" id="rigGrid"></div></section>
 
 <section id="cat">
   <div class="card">
@@ -148,12 +191,15 @@ main{padding:10px}
 </section>
 
 <section id="settings">
-  <form id="cfgForm"></form>
-  <div class="row2" style="max-width:420px">
-    <button class="btn" id="cfgSave">Save</button>
-    <button class="btn sec" id="cfgReload">Reload</button>
+  <div class="sgrid">
+    <div class="snav" id="snav" role="navigation"></div>
+    <form id="cfgForm" autocomplete="off"></form>
   </div>
-  <div class="small">Password fields stay unchanged when left empty. Network changes take effect after a reboot.</div>
+  <div class="savebar" id="savebar">
+    <span id="dirtyMsg">No changes</span>
+    <button class="btn sec" id="cfgReload" disabled>Discard</button>
+    <button class="btn" id="cfgSave" disabled>Save</button>
+  </div>
 </section>
 
 <section id="system">
@@ -173,7 +219,10 @@ main{padding:10px}
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
 const BANDS=["160m","80m","60m","40m","30m","20m","17m","15m","12m","10m","6m"];
-let ws=null, info={}, amps={}, reqId=0, pending={}, txTimers={};
+let ws=null, info={}, amps={}, rigsSt={}, reqId=0, pending={}, txTimers={};
+const RIGTYPES=[["none","None"],["rigctld","Hamlib rigctld (SDR++, GQRX, wfview …)"],["tci","TCI (ExpertSDR, Thetis, AetherSDR …)"],["flex","FlexRadio SmartSDR"],["n1mm","N1MM+ / DXLab / Log4OM (UDP)"],["external","External (REST / MQTT)"],["kenwood","Kenwood / Elecraft CAT"],["yaesu","Yaesu CAT (FT-991, FTDX10, FT-710 …)"],["civ","Icom / Xiegu CI-V"],["ft817","Yaesu FT-817/818/857/897"]];
+const rigTypeName=t=>(RIGTYPES.find(x=>x[0]===t)||[t,t])[1];
+const mhz=hz=>hz?(hz/1e6).toFixed(6).replace(/(\.\d{3})(\d{3})$/,"$1.$2")+" MHz":"–";
 
 function toast(msg,bad){const t=$("#toast");t.textContent=msg;t.className=bad?"bad":"";t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",bad?5000:2500)}
 const fmt=(v,d=1)=>v===null||v===undefined?"–":Number(v).toFixed(d);
@@ -183,7 +232,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 $$("nav button").forEach(b=>b.onclick=()=>{
   $$("nav button").forEach(x=>x.classList.toggle("on",x===b));
   $$("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.tab));
-  if(b.dataset.tab==="settings")loadConfig();
+  if(b.dataset.tab==="settings"&&!$("#savebar").classList.contains("dirty"))loadConfig();
   if(b.dataset.tab==="system")loadInfo();
   if(b.dataset.tab==="xpafw")loadFlash();
 });
@@ -202,6 +251,7 @@ async function connect(){
     if(m.type==="info"){info=m;$("#title").textContent="OpenXPA125B · "+m.hostname;buildCards()}
     else if(m.type==="state"){amps[m.amp]=m.state;renderAmp(m.amp)}
     else if(m.type==="flash"){renderFlash(m.flash)}
+    else if(m.type==="rig"){rigsSt[m.rig]=m.state;renderRigs()}
     else if(m.type==="result"){const cb=pending[m.id];delete pending[m.id];if(cb)cb(m);else if(m.error)toast(m.error,true)}
   };
 }
@@ -226,6 +276,8 @@ function buildCards(){
   <div class="alert bad trip"></div><div class="alert warn wrn"></div>
   <div class="big"><b class="po">–</b><span>W out</span></div>
   <div class="bar"><i class="pob"></i></div>
+  <div class="alert bad mm"></div>
+  <div class="radio" style="display:none"></div>
   <div class="meters">
     <div><span>In</span><b class="pi">–</b> W</div>
     <div><span>SWR out</span><b class="so">–</b></div>
@@ -354,6 +406,37 @@ function renderAmp(n){
   q(".tr").textContent=t.state&&t.state!=="none"?`Last tune: ${t.state}${t.metric!==null?` (metric ${t.metric})`:""}${t.word&&t.word!=="000000"?`, ATU ${t.word}`:""}.`:"";
   q(".idv").textContent=s.fw?`${s.id} ${s.fw}`:"";
   const tx=q(".txbtn");tx.style.display=info.allowNetTx?"":"none";tx.disabled=!s.online;
+  const r=s.radio||{},rb=q(".radio"),mm=q(".mm");
+  rb.style.display=r.rig?"":"none";
+  if(r.rig){
+    const follow=(r.followBand?"band":"no band")+(r.followTx?" + PTT":" · PTT follow off");
+    rb.innerHTML=`${esc(r.name||("Radio "+r.rig))}: `+(r.online?`<b>${mhz(r.freq)}</b> ${esc(r.band||"out of band")}${r.mode?" "+esc(r.mode):""} ${r.tx?'<span class="rtx">TX</span>':"RX"}`:"offline")+
+      ` · follows ${follow}${r.keyedByRadio?" · <b>keyed by the radio</b>":""}${r.action?` · last: ${esc(r.action)}`:""}`;
+  }
+  const notKeyed=r.rig&&r.online&&r.tx&&!s.ptt;
+  mm.style.display=r.bandMismatch||notKeyed?"block":"none";
+  mm.textContent=notKeyed&&!r.bandMismatch?(r.followTx?"The radio transmits, but the amp is not keyed (check that the amp is on the radio's band).":"The radio transmits, but the amp is not keyed: PTT follow is off (Settings → Amplifier, Key with the radio) and no PTT cable keys it."):r.bandMismatch?`Band mismatch: the radio is on ${r.band}, the amp on ${s.band}.`+(r.followBand?" Changing the band when amp and radio are on receive.":""):"";
+}
+
+// ---- radio links
+function renderRigs(){
+  const g=$("#rigGrid");let any=false;
+  for(let n=1;n<=(info.rigs||0);n++){
+    const s=rigsSt[n];let c=$("#rig"+n);
+    if(!s||!s.active){if(c)c.remove();continue}
+    any=true;
+    if(!c){g.insertAdjacentHTML("beforeend",`<div class="card rig" id="rig${n}"><h2><span class="nm"></span><span class="badge st"></span><span class="badge tx rtx" style="display:none">TX</span></h2>
+      <div class="big"><b class="fq">–</b><span class="bd"></span></div><div class="small ty"></div><div class="small stx"></div></div>`);c=$("#rig"+n)}
+    const q=k=>c.querySelector(k);
+    q(".nm").textContent=s.name||("Radio "+n);
+    const st=q(".st");st.textContent=s.online?"online":s.connected?"no data":"not connected";st.className="badge st "+(s.online?"ok":"bad");
+    q(".rtx").style.display=s.online&&s.tx?"":"none";
+    q(".fq").textContent=s.online?mhz(s.freq):"–";
+    q(".bd").textContent=s.online?(s.band||"out of band")+(s.mode?" · "+s.mode:""):"";
+    q(".ty").textContent=rigTypeName(s.type)+(s.amps.length?" · followed by amp "+s.amps.join(", "):" · no amp follows it");
+    q(".stx").textContent=s.status||"";
+  }
+  $("#rigTitle").style.display=any?"":"none";
 }
 
 // ---- CAT console
@@ -437,34 +520,144 @@ $("#xfCancel").onclick=async()=>{try{await xfApi("api/flash/cancel")}catch(e){to
 renderFlash();
 
 // ---- settings
-const CFG=[
-  ["network","Network",[["hostname","Hostname"],["wifiSsid","WiFi SSID"],["wifiPass","WiFi password","password"],["ethEnabled","Use Ethernet (ESP32-POE)","bool"],["dhcp","DHCP","bool"],["ip","Static IP"],["netmask","Netmask"],["gateway","Gateway"],["dns","DNS"]]],
-  ["access","Login and TX",[["adminUser","User"],["adminPass","New password","password"],["allowNetTx","Allow keying (TX) over the network","bool"]]],
-  ["mqtt","MQTT",[["enabled","Enabled","bool"],["host","Broker host"],["port","Port","number"],["user","User"],["pass","Password","password"],["baseTopic","Base topic"],["haDiscovery","Home Assistant discovery","bool"],["haPrefix","Discovery prefix"]]],
+// a group is [title, fields, show(get)]; a field is [key, label, type, options, hint, show(get)]
+const isPoe=()=>/poe/i.test(info.board||"");
+const whenStatic=g=>!g("dhcp"),whenMqtt=g=>g("enabled");
+const NETG=[
+  ["Name",[["hostname","Hostname","text",null,"Also the mDNS name: http://<hostname>.local"]]],
+  ["WiFi",[["wifiSsid","Network (SSID)"],["wifiPass","Password","password",null,"Leave empty to keep the current one."]]],
+  ["Ethernet",[["ethEnabled","Use Ethernet instead of WiFi","bool",null,"Only on boards with an Ethernet port (ESP32-POE)."]],g=>isPoe()||g("ethEnabled")],
+  ["IP address",[["dhcp","Get the address automatically (DHCP)","bool"],
+    ["ip","IP address","text",null,null,whenStatic],["netmask","Netmask","text",null,null,whenStatic],
+    ["gateway","Gateway","text",null,null,whenStatic],["dns","DNS server","text",null,null,whenStatic]]],
 ];
-const AMPF=[["enabled","Enabled","bool"],["name","Name"],["uart","UART","number"],["rxPin","RX pin","number"],["txPin","TX pin","number"],["pollMs","Poll interval (ms)","number"]];
-function field(id,label,type,val){
-  if(type==="bool")return `<label class="cb"><input type="checkbox" id="${id}" ${val?"checked":""}>${esc(label)}</label>`;
-  return `<div><label for="${id}">${esc(label)}</label><input id="${id}" type="${type==="number"?"number":type==="password"?"password":"text"}" value="${type==="password"?"":esc(val)}" ${type==="password"?'placeholder="unchanged" autocomplete="new-password"':""}></div>`;
+const ACCG=[
+  ["Login",[["adminUser","User"],["adminPass","New password","password",null,"Leave empty to keep the current password."]]],
+  ["Keying",[["allowNetTx","Allow keying (TX) over the network","bool",null,"Needed for the TX button, the API, MQTT and PTT follow from a radio."]]],
+];
+const MQTTG=[
+  ["Broker",[["enabled","Connect to an MQTT broker","bool"],
+    ["host","Broker host","text",null,null,whenMqtt],["port","Port","number",null,null,whenMqtt],
+    ["user","User","text",null,null,whenMqtt],["pass","Password","password",null,"Leave empty to keep the current one.",whenMqtt]]],
+  ["Topics",[["baseTopic","Base topic"]],whenMqtt],
+  ["Home Assistant",[["haDiscovery","Announce the entities (discovery)","bool"],["haPrefix","Discovery prefix","text",null,null,g=>g("haDiscovery")]],whenMqtt],
+];
+const nRigs=()=>cfg&&cfg.rigs?cfg.rigs.length:0;
+const rigOpts=()=>[[0,"none"],...Array.from({length:nRigs()},(_,i)=>{const r=cfg&&cfg.rigs&&cfg.rigs[i];return [i+1,"Radio "+(i+1)+(r&&r.name?" ("+r.name+")":"")]})];
+const AMPG=[
+  ["General",[["enabled","This amplifier port is in use","bool"],["name","Name","text",null,null,g=>g("enabled")]]],
+  ["CAT port",[["uart","UART","number"],["rxPin","RX pin","number"],["txPin","TX pin","number"],["pollMs","Poll interval (ms)","number"]],g=>g("enabled")],
+  ["Radio",[["rig","Follows radio","selnum",rigOpts],
+    ["followBand","Follow the radio's band","bool",null,null,g=>g("rig")>0],
+    ["followTx","Key with the radio (PTT follow)","bool",null,"Needs \"Allow keying over the network\" under Login & TX. Give the radio a TX delay so the relays never switch under RF.",g=>g("rig")>0]],
+    g=>g("enabled")&&nRigs()>0],
+];
+// which radio fields apply to a type and connection
+function rigFieldOn(k,type,tr){
+  const ser=["kenwood","yaesu","civ","ft817"].includes(type),useSer=ser&&tr==="serial";
+  switch(k){
+    case "name":return type!=="none";
+    case "type":return true;
+    case "transport":return ser;
+    case "host":return type!=="none"&&type!=="external"&&type!=="n1mm"&&!useSer;
+    case "port":return type!=="none"&&type!=="external"&&!useSer;
+    case "uart":case "rxPin":case "txPin":case "baud":case "invert":return useSer;
+    case "civAddr":return type==="civ";
+    case "channel":return ["tci","flex","n1mm"].includes(type);
+    case "listenOnly":return ["kenwood","yaesu","civ"].includes(type);
+    case "pollMs":return ["rigctld","kenwood","yaesu","civ","ft817"].includes(type);
+  }
+  return true;
+}
+const RIGG=[
+  ["Radio",[["type","Type","select",()=>RIGTYPES],["name","Name"]]],
+  ["Connection",[["transport","Connection","select",()=>[["tcp","Network"],["serial","Serial (UART)"]]],
+    ["host","Host (IP or name)"],["port","Port","number",null,"0 = the protocol's default port."],["uart","UART","number"],["rxPin","RX pin","number"],["txPin","TX pin","number"],
+    ["baud","Baud","number",null,"0 = the protocol's default."],["invert","Inverted serial levels","bool"]]],
+  ["Protocol",[["civAddr","CI-V address (hex)","text",null,"00 = learn it from the radio."],
+    ["channel","Receiver / slice","number",null,"TCI receiver, Flex slice (-1 = the TX slice) or N1MM radio number (0 = any)."],
+    ["listenOnly","Listen only","bool",null,"Other software already polls the radio: only listen to its answers."],["pollMs","Poll interval (ms)","number"]]],
+];
+for(const g of RIGG)for(const f of g[1]){const k=f[0];f[5]=get=>rigFieldOn(k,get("type"),get("transport"))}
+if(!RIGG[0][1][0][4])RIGG[0][1][0][4]="Set the radio up in its own software first: see docs/radios.md for each type.";
+
+let cfg=null,cfgSnap="",cfgPane="network";
+function panes(){
+  const p=[["network","Network",NETG,"c_network_","Bridge"],["access","Login & TX",ACCG,"c_access_","Bridge"],["mqtt","MQTT",MQTTG,"c_mqtt_","Bridge"]];
+  cfg.amps.forEach((a,i)=>p.push(["amp"+i,"Amplifier "+(i+1),AMPG,`c_amp${i}_`,"Amplifiers"]));
+  (cfg.rigs||[]).forEach((r,i)=>p.push(["rig"+i,"Radio "+(i+1),RIGG,`c_rig${i}_`,"Radios"]));
+  return p;
+}
+function paneData(id){return id.startsWith("amp")?cfg.amps[+id.slice(3)]:id.startsWith("rig")?cfg.rigs[+id.slice(3)]:cfg[id]}
+function field(id,label,type,val,opts,hint){
+  const h=hint?`<div class="hint">${esc(hint)}</div>`:"";
+  if(type==="select"||type==="selnum")return `<label for="${id}">${esc(label)}</label><select id="${id}">${opts().map(([v,l])=>`<option value="${esc(v)}" ${String(v)===String(val)?"selected":""}>${esc(l)}</option>`).join("")}</select>${h}`;
+  if(type==="bool")return `<label class="sw"><input type="checkbox" id="${id}" ${val?"checked":""}><span class="knob"></span><span>${esc(label)}</span></label>${h}`;
+  return `<label for="${id}">${esc(label)}</label><input id="${id}" type="${type==="number"?"number":type==="password"?"password":"text"}" value="${type==="password"?"":esc(val)}" ${type==="password"?'placeholder="unchanged" autocomplete="new-password"':""}>${h}`;
+}
+function readField(id,type){const e=$("#"+id);return type==="bool"?e.checked:type==="number"||type==="selnum"?Number(e.value):e.value}
+function getter(pre,groups){const t={};for(const g of groups)for(const f of g[1])t[f[0]]=f[2]||"text";return k=>readField(pre+k,t[k])}
+function renderSettings(){
+  const ps=panes();let nav="",body="",last="";
+  for(const [id,title,groups,pre,sec] of ps){
+    if(sec!==last){nav+=`<div class="snh">${sec}</div>`;last=sec}
+    nav+=`<button type="button" data-pane="${id}"><span>${title}</span><small id="sub_${id}"></small></button>`;
+    const src=paneData(id);
+    body+=`<div class="pane" id="pane_${id}"><h2>${title}</h2>`+groups.map((g,gi)=>`<div class="grp" data-g="${gi}"><h3>${g[0]}</h3><div class="form">`+
+      g[1].map(([k,l,t,o,h])=>`<div class="fw${t==="bool"?" wide":""}" data-k="${k}">${field(pre+k,l,t,src[k],o,h)}</div>`).join("")+"</div></div>").join("")+"</div>";
+  }
+  $("#snav").innerHTML=nav;$("#cfgForm").innerHTML=body;
+  $$("#snav button").forEach(b=>b.onclick=()=>showPane(b.dataset.pane));
+  if(!ps.some(p=>p[0]===cfgPane))cfgPane="network";
+  showPane(cfgPane);updateSettings();cfgSnap=JSON.stringify(collect());dirty();
+}
+function showPane(id){
+  cfgPane=id;
+  $$("#snav button").forEach(b=>b.classList.toggle("on",b.dataset.pane===id));
+  $$("#cfgForm .pane").forEach(p=>p.classList.toggle("on",p.id==="pane_"+id));
+  const b=$(`#snav button[data-pane="${id}"]`);if(b&&b.scrollIntoView)b.scrollIntoView({block:"nearest",inline:"nearest"});
+}
+function updateSettings(){
+  for(const [id,,groups,pre] of panes()){
+    const g=getter(pre,groups),pane=$("#pane_"+id);
+    groups.forEach((gr,gi)=>{
+      const gOn=!gr[2]||gr[2](g);let any=false;
+      gr[1].forEach(f=>{const on=gOn&&(!f[5]||f[5](g));any=any||on;pane.querySelector(`.fw[data-k="${f[0]}"]`).style.display=on?"":"none"});
+      pane.querySelector(`.grp[data-g="${gi}"]`).style.display=any?"":"none";
+    });
+    let sub="";
+    if(id.startsWith("amp"))sub=g("enabled")?(g("name")||"in use"):"off";
+    else if(id.startsWith("rig")){const t=g("type");sub=t==="none"?"off":(g("name")||rigTypeName(t).replace(/ \(.*$/,""))}
+    else if(id==="mqtt")sub=g("enabled")?"on":"off";
+    else if(id==="network")sub=g("hostname");
+    $("#sub_"+id).textContent=sub;
+  }
+}
+function collect(){
+  const c={};
+  for(const [sec,groups] of [["network",NETG],["access",ACCG],["mqtt",MQTTG]]){c[sec]={};for(const g of groups)for(const [k,,t] of g[1])c[sec][k]=readField(`c_${sec}_${k}`,t)}
+  c.amps=cfg.amps.map((_,i)=>{const a={};for(const g of AMPG)for(const [k,,t] of g[1])a[k]=readField(`c_amp${i}_${k}`,t);return a});
+  c.rigs=(cfg.rigs||[]).map((_,i)=>{const r={};for(const g of RIGG)for(const [k,,t] of g[1])r[k]=readField(`c_rig${i}_${k}`,t);return r});
+  return c;
+}
+function dirty(){
+  const d=!!cfg&&JSON.stringify(collect())!==cfgSnap;
+  $("#savebar").classList.toggle("dirty",d);$("#dirtyMsg").textContent=d?"Unsaved changes":"No changes";
+  $("#cfgSave").disabled=!d;$("#cfgReload").disabled=!d;
 }
 async function loadConfig(){
-  try{
-    const r=await fetch("api/config");const c=await r.json();
-    let h="";
-    for(const [sec,title,fs] of CFG){h+=`<fieldset><legend>${title}</legend><div class="form">`+fs.map(([k,l,t])=>field(`c_${sec}_${k}`,l,t,c[sec][k])).join("")+"</div></fieldset>"}
-    c.amps.forEach((a,i)=>{h+=`<fieldset><legend>Amplifier ${i+1}</legend><div class="form">`+AMPF.map(([k,l,t])=>field(`c_amp${i}_${k}`,l,t,a[k])).join("")+"</div></fieldset>"});
-    $("#cfgForm").innerHTML=h;$("#cfgForm").dataset.amps=c.amps.length;
-  }catch(e){toast("cannot load settings",true)}
+  try{const r=await fetch("api/config");cfg=await r.json();renderSettings()}
+  catch(e){toast("cannot load settings",true)}
 }
-function readField(id,type){const e=$("#"+id);return type==="bool"?e.checked:type==="number"?Number(e.value):e.value}
+const onCfgEdit=()=>{if(cfg){updateSettings();dirty()}};
+$("#cfgForm").addEventListener("input",onCfgEdit);
+$("#cfgForm").addEventListener("change",onCfgEdit);
+$("#cfgForm").addEventListener("submit",e=>e.preventDefault());
 $("#cfgReload").onclick=e=>{e.preventDefault();loadConfig()};
 $("#cfgSave").onclick=async e=>{
   e.preventDefault();
-  const c={};
-  for(const [sec,,fs] of CFG){c[sec]={};for(const [k,,t] of fs)c[sec][k]=readField(`c_${sec}_${k}`,t)}
-  c.amps=[];for(let i=0;i<+$("#cfgForm").dataset.amps;i++){const a={};for(const [k,,t] of AMPF)a[k]=readField(`c_amp${i}_${k}`,t);c.amps.push(a)}
   try{
-    const r=await fetch("api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(c)});
+    const r=await fetch("api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(collect())});
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     toast(j.rebootRequired?"Saved. Reboot to apply the network settings.":"Saved");
     loadConfig();

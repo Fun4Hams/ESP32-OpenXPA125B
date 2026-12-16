@@ -15,6 +15,14 @@
 #define XPA_MAX_AMPS 2
 #endif
 
+// Radio links (radios and SDR software the amps follow), one per amp by default
+#ifndef XPA_MAX_RIGS
+#define XPA_MAX_RIGS XPA_MAX_AMPS
+#endif
+#define RIG_RECONNECT_MS 5000        // TCP reconnect / serial reopen interval
+#define RIG_BAND_SETTLE_MS 300       // frequency must stay in a band this long before BN is sent
+#define RIG_PUSH_STALE_MS 900000     // N1MM UDP / external input: offline after 15 min without data
+
 // CAT line settings (OpenXPA125B: 115200 8N1, see cat-protocol.md)
 #define CAT_BAUD 115200
 #define CAT_REPLY_TIMEOUT_MS 150   // time allowed for one reply

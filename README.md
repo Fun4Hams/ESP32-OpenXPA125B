@@ -1,10 +1,14 @@
 # ESP32-OpenXPA125B
 
 Network bridge for the OpenXPA125B CAT protocol (Xiegu XPA125B amplifier).
-One ESP32 talks to up to 2 amplifiers (3 on ESP32-S3) over their CAT jacks (115200 8N1) and
-makes them available over IP.
+One ESP32 talks to up to 2 amplifiers (3 on ESP32-S3) over their CAT jacks (115200 8N1),
+makes them available over IP, and lets them follow the band (and optionally the PTT) of the radios and
+SDRs that drive them: Hamlib rigctld, TCI, FlexRadio, N1MM UDP, and Kenwood/Elecraft, Yaesu, Icom/Xiegu CI-V
+and FT-817 CAT over a serial port or TCP ([docs/radios.md](docs/radios.md)).
 
-**Status: 0.1.9.** CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
+**Status: 0.2.1.** New in 0.2.0: radio links ([docs/radios.md](docs/radios.md)), tested with a Hermes Lite 2 on
+Thetis over TCI and Kenwood CAT on TCP, a Yaesu FTX-1 as type `yaesu` over TCP and through Hamlib rigctld (band and PTT follow); the other types against the radio simulator (`tools/rig_sim.py`) and its host test only.
+Before that (0.1.9): CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
 WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/api.md)), firmware
 update over the network for the bridge and for the amplifiers (XMODEM-1K to the XPA125B bootloader),
 and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
@@ -15,18 +19,43 @@ set/get and network TX (TX1 held past the amp's timeout, TX0 releases) into a du
 tested on hardware: the Olimex ESP32-POE and ESP32-S3 targets (they build) and Home Assistant discovery.
 Use network keying only with a setup you can watch: the bridge keeps the amplifier keyed until it gets `TX0`, the web page that keyed it disconnects, or the amp goes offline.
 
+## Radios and SDRs
+
+Each amplifier can follow one *radio link*: a radio or SDR program the bridge reads frequency and TX
+state from. When the radio changes band, the bridge sets the amp's band (`BN`), only while nothing is
+keyed; optionally it keys the amp with the radio (PTT follow, off by default; the PTT cable stays the
+safer way), and it warns when radio and amp are on different bands.
+
+| Type | Covers |
+|---|---|
+| Hamlib `rigctld` (TCP) | about 300 radios through rigctld, Icom LAN radios through wfview, SDR++, GQRX, SDRangel |
+| TCI (WebSocket) | ExpertSDR (SunSDR), Thetis (ANAN, Hermes Lite 2), AetherSDR |
+| FlexRadio (TCP 4992) | Flex 6000/8000, straight from the radio |
+| N1MM RadioInfo (UDP) | N1MM+, DXLab Commander, Log4OM, DXLog |
+| Kenwood / Elecraft CAT | TS-480/590/890/990/2000, K3, KX2/KX3, K4, TX-500, Thetis/SDR Console TS-2000 CAT |
+| Yaesu CAT | FT-991/A, FT-710, FT-891, FTDX10/101/3000/1200 |
+| Icom / Xiegu CI-V | IC-7300, IC-705, IC-7610, IC-9700, IC-7100 …, Xiegu G90, G106, X5105, X6100, X6200 |
+| Yaesu FT-817 binary | FT-817/818, FT-857, FT-897 |
+| External | REST, MQTT or the console (Node-RED, Home Assistant, scripts) |
+
+The serial types run on a free UART of the ESP32 (1 amp + 1 radio on the DevKit and the POE board,
+2 amps + 1 radio on the S3) or on TCP (ser2net and similar), and can listen only when PC software is
+the CAT master. Setup, wiring and the safety notes: [docs/radios.md](docs/radios.md).
+
 ## Web frontend
 
 Open `http://openxpa.local/` (or the IP) and log in. Tabs:
 
 * **Amplifiers:** one card per amp that is enabled in the settings, with live meters, fan PWM and speed, faults and controls for each amp (PA, ATU, AUTO/MANUAL,
-  band, tune, CAT TX timeout, LCD backlight, power off) and a *Hold to transmit* button when network TX is allowed. The page sends
+  band, tune, CAT TX timeout, LCD backlight, power off), the radio it follows with a band mismatch warning, and a *Hold to transmit* button when network TX is allowed.
+  Below the amps, one card per radio link (frequency, band, TX, connection state). The page sends
   `TX1` when the button is pressed (the bridge keeps the amp keyed) and `TX0` when it is released or
   the page loses focus; if the page disconnects, the bridge sends `TX0` itself.
 * **CAT console:** raw CAT commands to any amp.
 * **XPA firmware:** update an amplifier's firmware with an `.xgf` file. The file is uploaded to the bridge,
   which then sends it to the amp's bootloader with XMODEM-1K over the CAT port (see below).
-* **Settings:** network, login, network TX on/off, MQTT and Home Assistant discovery, pins of every port.
+* **Settings:** network, login, network TX on/off, MQTT and Home Assistant discovery, pins of every port,
+  radio links and which radio each amp follows.
 * **System:** status, update of the bridge's own firmware (upload `firmware.bin`), reboot.
 
 ![Amplifiers tab: amp 1 transmitting on 20 m, amp 2 idle on 40 m](docs/images/web-amplifiers.png)
@@ -159,7 +188,8 @@ self-made cable. A swapped TX/RX does no harm with 3.3 V on both sides and the 1
 does not answer (`offline` on the web page).
 
 Do not connect the radio's own CI-V or CAT line to this jack at the same time; the bridge is the only CAT
-master. PTT, band voltage and ALC stay on the ACC socket as before.
+master. To let the amp follow the radio, connect the radio to the bridge instead (a radio link, see
+[docs/radios.md](docs/radios.md)). PTT, band voltage and ALC stay on the ACC socket as before.
 
 **ESP32 DevKit** (`esp32dev`), two amps:
 
@@ -215,6 +245,8 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 | `src/net_manager.cpp` | Ethernet, WiFi, setup AP, mDNS |
 | `src/cat/cat_port.cpp`, `include/cat/` | CAT driver and cached amp state |
 | `src/amps.cpp` | all ports, change listeners |
+| `src/rigs.cpp`, `include/rigs.h` | radio links (TCP, WebSocket, UDP, UART in their own task) and the band/PTT follow logic |
+| `src/rig/rig_proto.cpp`, `include/rig/` | radio CAT protocols: rigctld, TCI, Flex, N1MM, Kenwood, Yaesu, CI-V, FT-817 (plain C++, host tested) |
 | `src/console.cpp` | serial console |
 | `src/amp_json.cpp` | JSON state and set commands shared by all interfaces |
 | `src/web_api.cpp` | HTTP server: REST under `/api`, WebSocket `/ws` |
@@ -227,6 +259,9 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 | `tools/xpa_emulator.py` | XPA125B emulator on a serial port, for tests without an amplifier |
 | `tools/bridge_test.py` | network test of a running bridge |
 | `tools/flasher_test/` | host test of the XMODEM-1K firmware update sender against the emulator |
+| `tools/rig_sim.py` | simulated radio in every supported protocol (TCP, UDP, serial) |
+| `tools/rig_test/` | host test of the radio protocols, also over sockets against `rig_sim.py` |
+| `docs/radios.md` | radios and SDRs: types, setup, wiring, band and PTT follow |
 | `docs/testing.md` | how to test |
 | `docs/images/` | web page screenshots and wiring diagrams (SVG) |
 | `docs/cat-protocol.md` | CAT protocol of the amplifier firmware |

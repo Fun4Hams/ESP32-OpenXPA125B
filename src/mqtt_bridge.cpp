@@ -8,6 +8,7 @@
 #include "app_lock.h"
 #include "config.h"
 #include "net_manager.h"
+#include "rigs.h"
 #include "settings.h"
 
 namespace mqtt {
@@ -23,6 +24,8 @@ static std::atomic<uint32_t> dirty[XPA_MAX_AMPS];
 static uint32_t lastPub[XPA_MAX_AMPS];
 static bool lastOnline[XPA_MAX_AMPS];
 static uint32_t lastTry = 0;
+static std::atomic<uint32_t> rigDirty{0};
+static uint32_t lastRigPub = 0;
 // Retained commands: the broker delivers them right after SUBSCRIBE. Acting on
 // them would repeat old commands (e.g. a retained "tx ON") at every reconnect,
 // so everything that arrives in this window is ignored and cleared instead.
@@ -54,6 +57,42 @@ static bool publish(const String &topic, const String &payload, bool retain) {
   if (failedPublishes++ == 0)
     Serial.printf("[mqtt] publish failed, will retry: %s (%u bytes)\n", topic.c_str(), payload.length());
   return false;
+}
+
+static String rigTopic(int r, const char *sub) { return base + "/rig" + String(r + 1) + "/" + sub; }
+
+static bool publishRig(int r) {
+  JsonDocument doc;
+  {
+    AppLock l;
+    rigs.rigToJson(r, doc.to<JsonObject>());
+  }
+  String out;
+  serializeJson(doc, out);
+  return publish(rigTopic(r, "state"), out, true);
+}
+
+// base/rigN/set: {"freq": 14074000, "tx": false} or just a frequency (Hz, kHz or MHz)
+static void onRigSet(int r, const String &msg) {
+  uint64_t hz = 0;
+  int tx = -1;
+  JsonDocument doc;
+  if (!deserializeJson(doc, msg) && doc.is<JsonObject>()) {
+    JsonVariantConst f = doc["freq"];
+    if (f.is<const char *>()) hz = parseFreq(f.as<const char *>());
+    else if (!f.isNull()) hz = parseFreq(String(f.as<double>(), 6));
+    bool on;
+    if (!doc["tx"].isNull() && parseOnOff(doc["tx"], on)) tx = on;
+  } else {
+    hz = parseFreq(msg);
+  }
+  String err;
+  if (!hz && tx < 0) err = "expected a frequency or {\"freq\":..,\"tx\":..}";
+  else rigs[r].setExternal(hz, tx, err);
+  if (!err.isEmpty()) {
+    Serial.printf("[mqtt] rig%d/set: %s\n", r + 1, err.c_str());
+    publish(rigTopic(r, "result"), "{\"ok\":false,\"error\":\"" + err + "\"}", false);
+  }
 }
 
 static bool publishState(int i) {
@@ -117,6 +156,11 @@ static const Entity kEntities[] = {
     {"sensor", "faults", "Faults",
      "\"entity_category\":\"diagnostic\",\"icon\":\"mdi:alert\","
      "\"value_template\":\"{{ value_json.faults | join(', ') if value_json.faults else 'none' }}\""},
+    {"sensor", "radio_freq", "Radio frequency",
+     "\"unit_of_measurement\":\"MHz\",\"icon\":\"mdi:radio\","
+     "\"value_template\":\"{{ (value_json.radio.freq / 1000000) | round(6) if value_json.radio.freq else None }}\""},
+    {"binary_sensor", "band_mismatch", "Band mismatch",
+     "\"device_class\":\"problem\",\"value_template\":\"{{ 'ON' if value_json.radio.bandMismatch else 'OFF' }}\""},
     {"binary_sensor", "ptt", "Keyed",
      "\"icon\":\"mdi:radio-tower\",\"value_template\":\"{{ 'ON' if value_json.ptt else 'OFF' }}\""},
     {"binary_sensor", "pa_in_line", "PA in line",
@@ -250,8 +294,8 @@ static void onMessage(char *topicC, byte *payload, unsigned int len) {
   msg.trim();
 
   String prefix = base + "/amp";
-  if (!topic.startsWith(prefix)) return;
-  String rest = topic.substring(prefix.length());  // "1/set/pa"
+  bool rigMsg = topic.startsWith(base + "/rig");
+  if (!topic.startsWith(prefix) && !rigMsg) return;
   if (millis() - subscribedAt < MQTT_RETAINED_WINDOW_MS) {
     if (len > 0) {
       Serial.printf("[mqtt] ignoring retained command %s = %s, clearing it on the broker\n", topic.c_str(),
@@ -261,6 +305,13 @@ static void onMessage(char *topicC, byte *payload, unsigned int len) {
     return;
   }
   if (len == 0) return;  // an empty message (e.g. clearing a retained one) is no command
+  if (rigMsg) {
+    String rr = topic.substring(base.length() + 4);  // "1/set"
+    int r = rr.toInt() - 1;
+    if (r >= 0 && r < XPA_MAX_RIGS && rr.endsWith("/set")) onRigSet(r, msg);
+    return;
+  }
+  String rest = topic.substring(prefix.length());  // "1/set/pa"
   int slash = rest.indexOf('/');
   if (slash < 1) return;
   int i = rest.substring(0, slash).toInt() - 1;
@@ -332,6 +383,7 @@ static void connect() {
   info["board"] = XPA_BOARD_NAME;
   info["ip"] = net.ip().toString();
   info["amps"] = XPA_MAX_AMPS;
+  info["rigs"] = XPA_MAX_RIGS;
   String out;
   serializeJson(info, out);
   publish(base + "/info", out, true);
@@ -345,6 +397,8 @@ static void connect() {
     lastOnline[i] = !amps[i].state().online;  // force availability publish
     dirty[i] = 0xFFFFFFFF;
   }
+  for (int r = 0; r < XPA_MAX_RIGS; r++) client.subscribe(rigTopic(r, "set").c_str());
+  rigDirty = (1u << XPA_MAX_RIGS) - 1;
   subscribedAt = millis();
   publishAllDiscovery();
 }
@@ -356,12 +410,13 @@ void begin() {
   snprintf(buf, sizeof(buf), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   clientId = String("openxpa-") + buf;
   nodePrefix = String("openxpa_") + buf;
-  client.setBufferSize(1536);
+  client.setBufferSize(2560);
   client.setKeepAlive(30);
   client.setSocketTimeout(3);
   client.setCallback(onMessage);
   for (int i = 0; i < XPA_MAX_AMPS; i++) dirty[i] = 0;
   amps.addListener([](uint8_t amp, uint32_t ch) { dirty[amp] |= ch; });
+  rigs.addListener([](int r) { rigDirty |= 1u << r; });
   lastTry = millis() - MQTT_RETRY_MS;
 }
 
@@ -393,10 +448,17 @@ void loop() {
   client.loop();
 
   uint32_t now = millis();
+  // radio links: at most 4 times a second
+  if (rigDirty && now - lastRigPub >= 250 && !(failedPublishes && now - lastRigPub < 500)) {
+    lastRigPub = now;
+    uint32_t d = rigDirty.exchange(0);
+    for (int r = 0; r < XPA_MAX_RIGS; r++)
+      if ((d & (1u << r)) && !publishRig(r)) rigDirty |= 1u << r;
+  }
   for (int i = 0; i < XPA_MAX_AMPS; i++) {
     uint32_t d = dirty[i];
     if (!d) continue;
-    bool urgent = d & ~(CH_METERS | CH_FAN);
+    bool urgent = d & ~(CH_METERS | CH_FAN | CH_RADIO);
     if (!urgent && now - lastPub[i] < MQTT_METER_INTERVAL_MS) continue;
     if (failedPublishes && now - lastPub[i] < 250) continue;  // back off after a failure
     dirty[i] = 0;

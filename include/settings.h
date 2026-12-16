@@ -12,6 +12,28 @@ struct AmpConfig {
   int8_t rxPin = -1;
   int8_t txPin = -1;
   uint16_t pollMs = POLL_FAST_MS_DEFAULT;
+  // radio link this amp follows: 0 = none, 1..XPA_MAX_RIGS
+  uint8_t rig = 0;
+  bool followBand = true;   // set the amp's band (BN) from the radio's frequency
+  bool followTx = false;    // key the amp (TX1/TX0) when the radio transmits
+};
+
+// A radio or SDR program the bridge reads frequency and TX state from.
+struct RigConfig {
+  String name;
+  String type = "none";     // none rigctld tci flex n1mm external kenwood yaesu civ ft817
+  String transport = "tcp"; // tcp | serial (kenwood, yaesu, civ, ft817)
+  String host;
+  uint16_t port = 0;        // 0 = default of the type
+  int8_t uart = -1;
+  int8_t rxPin = -1;
+  int8_t txPin = -1;
+  uint32_t baud = 0;        // 0 = default of the type
+  bool invert = false;      // inverted serial levels
+  uint8_t civAddr = 0x94;   // CI-V address of the radio, 0 = learn it from the bus
+  int16_t channel = 0;      // TCI receiver, Flex slice (-1 = TX slice), N1MM radio number (0 = any)
+  bool listenOnly = false;  // only listen (another program is the CAT master)
+  uint16_t pollMs = 250;
 };
 
 struct Settings {
@@ -39,6 +61,7 @@ struct Settings {
   String haPrefix = "homeassistant";
 
   AmpConfig amps[XPA_MAX_AMPS];
+  RigConfig rigs[XPA_MAX_RIGS];
 
   void setDefaults();
   bool load();

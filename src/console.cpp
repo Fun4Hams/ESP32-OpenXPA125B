@@ -6,7 +6,9 @@
 #include "amps.h"
 #include "app_lock.h"
 #include "net_manager.h"
+#include "rigs.h"
 #include "settings.h"
+#include "web_api.h"
 
 static String line;
 
@@ -30,11 +32,27 @@ static void printState(int i) {
                 m.current / 100.0, m.temp / 10.0, (long)m.alc, p.txHold() ? "  [TX hold]" : (s.catTx == 1 ? "  [CAT TX]" : ""));
 }
 
+static void printRig(int r) {
+  const RigConfig &c = settings.rigs[r];
+  RigState s = rigs[r].state();
+  if (!s.active) {
+    Serial.printf("rig%d \"%s\": none\n", r + 1, c.name.c_str());
+    return;
+  }
+  Serial.printf("rig%d \"%s\": %s, %s", r + 1, c.name.c_str(), c.type.c_str(),
+                s.online ? "online" : (s.connected ? "connected, no data" : "not connected"));
+  if (s.freq) Serial.printf("  %.6f MHz %s", s.freq / 1e6, s.band >= 0 ? bandName(s.band) : "(no amp band)");
+  if (s.tx >= 0) Serial.printf("  %s", s.tx ? "TX" : "RX");
+  if (!s.mode.isEmpty()) Serial.printf("  %s", s.mode.c_str());
+  Serial.printf("  [%s]\n", s.status.c_str());
+}
+
 static void help() {
   Serial.println(
       "Commands:\n"
       "  status                 network and amplifier status\n"
       "  amp<n> <CAT command>   send a raw CAT command, e.g. 'amp1 MT;'\n"
+      "  rig <n> <freq> [tx|rx] set a radio of type external (freq in Hz, kHz or MHz)\n"
       "  wifi <ssid> [pass]     set WiFi credentials (saved, reboot to apply)\n"
       "  scan | wifi scan       list WiFi access points (takes a few seconds)\n"
       "  port <n> <uart> <rx> <tx>  set UART and pins of amp n (saved, applied at once)\n"
@@ -62,7 +80,28 @@ static void handle(String cmd) {
     Serial.printf("OpenXPA125B bridge %s on %s, up %lus, heap %u\n", FW_VERSION, XPA_BOARD_NAME,
                   (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap());
     Serial.println("net: " + net.statusText());
-    for (int i = 0; i < amps.count(); i++) printState(i);
+    for (int i = 0; i < amps.count(); i++) {
+      printState(i);
+      const AmpConfig &c = settings.amps[i];
+      if (c.rig)
+        Serial.printf("      follows rig%d: band %s, PTT %s%s\n", c.rig, c.followBand ? "on" : "off",
+                      c.followTx ? "on" : "off", rigs.bandMismatch(i) ? "  ** BAND MISMATCH **" : "");
+    }
+    for (int r = 0; r < rigs.count(); r++) printRig(r);
+  } else if (verb == "rig" && arg.length()) {
+    // rig <n> <frequency> [tx|rx]: feed a radio of type external
+    int sp2 = arg.indexOf(' ');
+    int r = arg.substring(0, sp2 < 0 ? arg.length() : sp2).toInt() - 1;
+    String rest = sp2 < 0 ? "" : arg.substring(sp2 + 1);
+    rest.trim();
+    if (r < 0 || r >= rigs.count() || rest.isEmpty()) {
+      Serial.println("usage: rig <n> <frequency> [tx|rx]");
+      return;
+    }
+    int sp3 = rest.indexOf(' ');
+    String f = sp3 < 0 ? rest : rest.substring(0, sp3), t = sp3 < 0 ? "" : rest.substring(sp3 + 1);
+    String err;
+    if (!rigs[r].setExternal(parseFreq(f), t == "tx" ? 1 : t == "rx" ? 0 : -1, err)) Serial.println(err);
   } else if (verb.startsWith("amp") && verb.length() == 4 && isDigit(verb[3])) {
     int i = verb[3] - '1';
     if (i < 0 || i >= amps.count()) {
@@ -129,7 +168,7 @@ static void handle(String cmd) {
       c.enabled = true;
     }
     settings.save();
-    amps.begin();
+    webapi::reinitPorts();
   } else if (verb == "eth") {
     settings.ethEnabled = arg == "on";
     settings.save();

@@ -59,18 +59,33 @@ Open `http://openxpa.local/` (or the IP) and log in. Tabs:
   radio links and which radio each amp follows.
 * **System:** status, update of the bridge's own firmware (upload `firmware.bin`), reboot.
 
-![Amplifiers tab: amp 1 transmitting on 20 m, amp 2 idle on 40 m](docs/images/web-amplifiers.png)
+![Amplifiers tab: amp 1 keyed by its radio on 20 m, amp 2 idle on 40 m, radio links below](docs/images/web-amplifiers.png)
 
-*Amplifiers tab with two amps: amp 1 is keyed by the radio on 20 m (96 W out from 8.6 W drive, SWR 1.18, 17.9 A
-at 13.4 V, fan at 42 %), amp 2 is idle on 40 m. Rendered from `web/index.html` with mocked data, not from a real amplifier.*
+*Amplifiers tab with two amps and two radio links. Amp 1 follows an IC-7300 (CI-V) with band and PTT follow and is
+keyed by the radio on 20 m: 96 W out from 8.6 W drive, SWR 1.18, 17.9 A at 13.4 V, fan at 42 %, tuner match stored
+for 20 m. Amp 2 follows a Hermes Lite 2 over TCI (band only) and is idle on 40 m. Below the amps, one card per radio
+link. All screenshots are rendered from `web/index.html` with mocked data, not from a real amplifier.*
+
+The *Tuner* line on each card opens the tuner panel ([docs/tuner.md](docs/tuner.md)):
+
+<img src="docs/images/web-tuner.png" alt="Tuner panel" width="420">
+
+![Settings: Amplifier 1 with CAT port and radio follow](docs/images/web-settings-amp.png)
+
+*Settings: side menu with the bridge, each amplifier and each radio, and a save bar for unsaved changes. Here
+amplifier 1: CAT port and which radio it follows.*
+
+![Settings: Radio 1, an IC-7300 on CI-V](docs/images/web-settings-radio.png)
+
+*Settings for a radio link: only the fields for its type and connection are shown (here CI-V on a UART).*
 
 ![CAT console tab](docs/images/web-cat-console.png)
 
-*CAT console: raw commands to one amp (here `ID`, `FV`, `MT`, `ST`, `TR`, `FR`).*
+*CAT console: raw commands to one amp (here `ID`, `FV`, `MT`, `ST`, `TR`, `AM`).*
 
-<img src="docs/images/web-phone.png" alt="Amplifiers tab on a phone" width="300">
+<img src="docs/images/web-phone.png" alt="Amplifiers tab on a phone" width="260"> <img src="docs/images/web-phone-settings.png" alt="Settings on a phone" width="260">
 
-*The same page on a phone (390 px wide): tabs scroll sideways, meters and buttons wrap.*
+*On a phone (390 px wide): tabs and the settings menu scroll sideways, meters and buttons wrap.*
 
 The page is `web/index.html`. `scripts/embed_web.py` gzips it into `include/web_index.h` at every
 build, so it is part of the firmware and of every update; no file system upload is needed.

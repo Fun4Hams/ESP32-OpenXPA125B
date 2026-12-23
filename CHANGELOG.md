@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (documentation)
+* README: new screenshots of the current web page (amplifiers with radio links and TX keep-alive, tuner panel,
+  the Settings page for an amplifier and a radio, CAT console, phone views). No firmware change.
+
 ## 0.3.0
 * Supports the CAT commands of OpenXPA125B 1.0.0 (written for 1.0.0-rc2). Older amplifier firmware still works.
 * Tuner panel on each amplifier card ([docs/tuner.md](docs/tuner.md)): signal path with the capacitors at the PA or the

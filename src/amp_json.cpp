@@ -4,9 +4,9 @@
 #include "rigs.h"
 #include "xpa_flasher.h"
 
-const char *const kFlagNames[8] = {"high reverse power", "high SWR",       "high power",
+const char *const kFlagNames[9] = {"high reverse power", "high SWR",       "high power",
                                    "over current",       "low efficiency", "ALC out of control",
-                                   "over driving",       "over temperature"};
+                                   "over driving",       "over temperature", "control stalled"};
 
 const char *tuneStateName(int s) {
   switch (s) {
@@ -15,6 +15,7 @@ const char *tuneStateName(int s) {
     case 2: return "running";
     case 3: return "failed";
     case 4: return "aborted";
+    case 5: return "no carrier";
   }
   return nullptr;
 }
@@ -68,7 +69,7 @@ void ampStateToJson(int i, JsonObject o) {
   putOrNull(o, "flags", s.flags >= 0, s.flags);
   JsonArray f = o["faults"].to<JsonArray>();
   if (s.flags >= 0)
-    for (int b = 0; b < 8; b++)
+    for (int b = 0; b < 9; b++)
       if (s.flags & (1 << b)) f.add(kFlagNames[b]);
   putOrNull(o, "trip", s.flags >= 0, (s.flags & kTripMask) != 0);
   putOrNull(o, "warning", s.flags >= 0, (s.flags & kWarningMask) != 0);
@@ -76,13 +77,26 @@ void ampStateToJson(int i, JsonObject o) {
   JsonObject t = o["tune"].to<JsonObject>();
   const char *tn = tuneStateName(s.tuneState);
   putOrNull(t, "state", tn != nullptr, tn);
-  putOrNull(t, "metric", s.tuneMetric >= 0, s.tuneMetric);
+  // without a carrier nothing was measured, TR then repeats an older metric or a placeholder
+  putOrNull(t, "metric", s.tuneMetric >= 0 && s.tuneState != 5, s.tuneMetric);
   if (s.tuneWord >= 0) {
     char w[16];
     snprintf(w, sizeof(w), "%06lX", (unsigned long)s.tuneWord);
     t["word"] = w;
   } else {
     t["word"] = nullptr;
+  }
+
+  // ATU match stored for the band in use; null = not known (yet, or firmware without AM)
+  if (s.atuStored >= 0 && s.atuBand == s.band) {
+    JsonObject a = o["atuMatch"].to<JsonObject>();
+    a["band"] = bandName(s.atuBand);
+    a["stored"] = s.atuStored == 1;
+    putOrNull(a, "type", s.atuStored == 1, s.atuType);
+    putOrNull(a, "l", s.atuStored == 1, s.atuL);
+    putOrNull(a, "c", s.atuStored == 1, s.atuC);
+  } else {
+    o["atuMatch"] = nullptr;
   }
 
   JsonObject m = o["meters"].to<JsonObject>();
@@ -172,6 +186,74 @@ static bool parseBandMode(const String &in, bool &autoMode) {
   return false;
 }
 
+// Decimal number 0..max, digits only
+static bool parseNumber(const String &s, int max, int &out) {
+  if (s.isEmpty() || s.length() > 3) return false;
+  for (size_t k = 0; k < s.length(); k++)
+    if (!isDigit(s[k])) return false;
+  out = s.toInt();
+  return out <= max;
+}
+
+// "<band>,<type>,<l>,<c>" stores a match, "<band>,-" erases it
+static bool buildAtuMatch(const String &value, String &cmd, String &err) {
+  String f[4];
+  int n = 0, start = 0;
+  while (true) {
+    int comma = value.indexOf(',', start);
+    if (n < 4) {
+      f[n] = value.substring(start, comma < 0 ? value.length() : comma);
+      f[n].trim();
+    }
+    n++;
+    if (comma < 0) break;
+    start = comma + 1;
+  }
+  char c[24];
+  int band = parseBand(f[0]), type, l, cap;
+  if (band < 0) { err = "atuMatch: band: expected 0..10 or 160m..6m"; return false; }
+  if (n == 2 && f[1] == "-") {
+    snprintf(c, sizeof(c), "AM%02d,-;", band);
+  } else {
+    if (n != 4) { err = "atuMatch: expected band, type, l and c"; return false; }
+    if (!parseNumber(f[1], 1, type)) { err = "atuMatch: type: 0 or 1"; return false; }
+    if (!parseNumber(f[2], 255, l) || !parseNumber(f[3], 255, cap)) {
+      err = "atuMatch: l and c: 0..255";
+      return false;
+    }
+    snprintf(c, sizeof(c), "AM%02d,%d,%03d,%03d;", band, type, l, cap);
+  }
+  cmd = c;
+  return true;
+}
+
+// {"band":"20m","type":1,"l":18,"c":7} or {"band":"20m","erase":true} -> text form
+static bool atuMatchText(JsonObjectConst o, String &out, String &err) {
+  for (JsonPairConst kv : o) {
+    const char *k = kv.key().c_str();
+    if (strcmp(k, "band") && strcmp(k, "type") && strcmp(k, "l") && strcmp(k, "c") && strcmp(k, "erase")) {
+      err = String("atuMatch: unknown field '") + k + "'";
+      return false;
+    }
+  }
+  int band = parseBand(o["band"]);
+  if (band < 0) { err = "atuMatch: band: expected 0..10 or 160m..6m"; return false; }
+  bool erase = false;
+  if (!o["erase"].isNull() && !parseOnOff(o["erase"], erase)) { err = "atuMatch: erase: expected true/false"; return false; }
+  bool values = !o["type"].isNull() || !o["l"].isNull() || !o["c"].isNull();
+  if (erase) {
+    if (values) { err = "atuMatch: erase does not go with type, l or c"; return false; }
+    out = String(band) + ",-";
+    return true;
+  }
+  out = String(band);
+  for (const char *k : {"type", "l", "c"}) {
+    if (!o[k].is<int>()) { err = String("atuMatch: ") + k + ": number expected"; return false; }
+    out += "," + String(o[k].as<int>());
+  }
+  return true;
+}
+
 bool buildFieldCommand(const String &field, const String &value, String &cmd, String &err) {
   bool b;
   if (field == "pa" || field == "atu" || field == "backlight") {
@@ -190,6 +272,8 @@ bool buildFieldCommand(const String &field, const String &value, String &cmd, St
     long n = value.toInt();
     if (n < 1 || n > 600) { err = "txTimeout: 1..600"; return false; }
     cmd = "TO" + String(n) + ";";
+  } else if (field == "atuMatch") {
+    if (!buildAtuMatch(value, cmd, err)) return false;
   } else if (field == "tune") {
     if (!parseOnOffText(value, b) || !b) { err = "tune: only ON/1/true starts a tune"; return false; }
     cmd = "TU1;";
@@ -221,7 +305,7 @@ bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet 
   // Order matters: band mode before band (BN switches to MANUAL), tune and
   // power off last.
   static const char *const order[] = {"bandMode", "band", "pa", "atu", "txTimeout", "backlight",
-                                     "tune",     "tx",   "power"};
+                                     "atuMatch", "tune", "tx", "power"};
   for (JsonPairConst kv : set) {
     bool known = strcmp(kv.key().c_str(), "txKeepAlive") == 0;
     for (const char *k : order)
@@ -249,6 +333,9 @@ bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet 
       value = v.as<const char *>();
     else if (v.is<long>())
       value = String(v.as<long>());
+    else if (strcmp(k, "atuMatch") == 0 && v.is<JsonObjectConst>()) {
+      if (!atuMatchText(v.as<JsonObjectConst>(), value, err)) return false;
+    }
     else {
       err = String(k) + ": invalid value";
       return false;

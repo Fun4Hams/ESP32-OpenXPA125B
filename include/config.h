@@ -32,7 +32,7 @@
 
 // Polling
 #define POLL_FAST_MS_DEFAULT 250   // meters, flags, PTT (MT, ST, PT, PE)
-#define POLL_SLOW_MS 2000          // settings (OP, AT, BM, BN, TO, BL, TX, TU, TR)
+#define POLL_SLOW_MS 2000          // settings (OP, AT, BM, BN, TO, BL, TX, TU, TR, AM)
 #define POLL_FAN_MS 1000           // fan PWM and tacho (FP, FR; the amp updates FR once a second)
 #define POLL_OFFLINE_MS 2000       // probe interval while an amp is offline
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""XPA125B emulator for the OpenXPA125B CAT protocol (v0.2, 115200 8N1).
+"""XPA125B emulator for the OpenXPA125B CAT protocol (1.0.0, 115200 8N1).
 
 Also emulates the vendor bootloader's XMODEM-1K receiver ('boot' on the
 console), to test the bridge's firmware update without an amplifier.
@@ -26,11 +26,24 @@ import threading
 import time
 
 BANDS = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"]
-TRIP_MASK = 0x007B
+TRIP_MASK = 0x017B
+MATCH = (1, 18, 7)        # the simulated antenna's best ATU setting: type, L, C
+L_BITS = (21, 1, 4, 3, 2, 22, 23, 0)
+LPF = (0, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6)
+
+
+def atu_word(band, m):
+    """relay word stored for a match (type, L, C), 0 if there is none"""
+    if not m:
+        return 0
+    w = (1 << 20 if m[0] else 0) | 1 << (11 - LPF[band])
+    for n in range(8):
+        w |= (1 << L_BITS[n] if m[1] >> n & 1 else 0) | (1 << (19 - n) if m[2] >> n & 1 else 0)
+    return w
 
 
 class Amp:
-    def __init__(self, name="OpenXPA125B", fw="0.3.2"):
+    def __init__(self, name="OpenXPA125B", fw="1.0.0"):
         self.lock = threading.RLock()
         self.ident, self.fw = name, fw
         self.power = 1
@@ -51,7 +64,10 @@ class Amp:
         self.tune_state = 0
         self.tune_end = 0.0
         self.tune_metric = 0
-        self.atu_mem = {}
+        self.tune_wait = 0.0     # waiting for the carrier until then, 0 = tune has started
+        self.carrier_seen = 0.0  # last time the radio sent a carrier during a tune
+        self.atu_mem = {}        # band -> (type, L, C)
+        self.am_old = False      # 'am old': firmware before 0.3.3
         self.peak = {"po": 0.0, "pi": 0.0, "so": 1.0, "si": 1.0}
         self.no_answer = False
         self.log = False
@@ -69,6 +85,36 @@ class Amp:
     def pa_in_line(self):
         return self.keyed() and self.pa == 1 and not (self.flags & TRIP_MASK)
 
+    def swr(self):
+        """SWR at the tuner input: 1.05 with the best match, worse the further away from it"""
+        m = self.atu_mem.get(self.band) if self.atu else None
+        if not m or m[1:] == (0, 0):
+            return self.load_swr
+        return min(1.05 + 0.05 * (abs(m[1] - MATCH[1]) + abs(m[2] - MATCH[2])) + (1.0 if m[0] != MATCH[0] else 0), 9.99)
+
+    def tune_tick(self, now):
+        carrier = self.keyed() and self.drive >= 0.5
+        if carrier:
+            self.carrier_seen = now
+        if self.tune_wait:
+            if carrier and self.drive >= 10:
+                self.tune_state = 4
+            elif carrier:
+                self.tune_wait, self.tune_end = 0.0, now + 3.0
+                self.atu = 1
+            elif now >= self.tune_wait:
+                self.tune_state = 5
+        elif now - self.carrier_seen > 0.5:
+            self.tune_state, self.tune_metric = 5, 100000
+        elif now >= self.tune_end:
+            if self.load_swr > 3.0:  # nothing stored, the previous match stays
+                self.tune_state, self.tune_metric = 3, 900 + random.randint(0, 200)
+            else:
+                self.tune_state, self.tune_metric = 1, int(150 + self.load_swr * 150)
+                self.atu_mem[self.band] = MATCH
+        if self.tune_state != 2:
+            print("[emu] tune finished:", self.tune_state)
+
     def tick(self):
         with self.lock:
             now = time.time()
@@ -77,14 +123,8 @@ class Amp:
                 print("[emu] CAT TX timeout, back to RX")
             if self.band_mode == 1 and not self.keyed():
                 self.band = self.radio_band
-            if self.tune_state == 2 and now >= self.tune_end:
-                if self.load_swr > 3.0:
-                    self.tune_state, self.tune_metric = 3, 900 + random.randint(0, 200)
-                else:
-                    self.tune_state, self.tune_metric = 1, int(150 + self.load_swr * 150)
-                    self.atu_mem[self.band] = random.randint(0x010101, 0x7F7F7F)
-                    self.atu = 1
-                print("[emu] tune finished:", self.tune_state)
+            if self.tune_state == 2:
+                self.tune_tick(now)
             if not self.keyed():
                 self.flags &= ~TRIP_MASK  # trips clear when PTT is released
             pi = self.drive if self.keyed() else 0.0
@@ -99,7 +139,7 @@ class Amp:
             self.temp += (0.01 if self.pa_in_line() else -0.005) * (1 if self.temp > 25 else 0)
             self.flags = (self.flags & ~0x0084) | (0x0004 if po > 110 else 0) | (0x0080 if self.temp > 70 else 0)
             self.flags |= self.forced_flags
-            swr_out = 1.0 if po == 0 else (1.1 if self.atu and self.tune_state == 1 else self.load_swr)
+            swr_out = 1.0 if po == 0 else self.swr()
             for k, v in (("po", po), ("pi", pi), ("so", swr_out), ("si", 1.05 if pi else 1.0)):
                 self.peak[k] = max(v, self.peak[k] * 0.8)
 
@@ -175,15 +215,14 @@ class Amp:
                     return "TU%d;" % self.tune_state
                 if p != "1":
                     return "E1;"
-                if busy:
+                if self.tune_state == 2:
                     return "E3;"
-                if self.drive >= 10:
-                    self.tune_state = 4
-                    return "TU4;"
-                self.tune_state, self.tune_end = 2, time.time() + 3.0
+                self.tune_state, self.tune_wait = 2, time.time() + 2.0
                 return "TU2;"
+            if c == "AM" and not self.am_old:
+                return self.atu_memory(p)
             if c == "TR" and p == "":
-                return "TR%d,%d,%06X;" % (self.tune_state, self.tune_metric, self.atu_mem.get(self.band, 0))
+                return "TR%d,%d,%06X;" % (self.tune_state, self.tune_metric, atu_word(self.band, self.atu_mem.get(self.band)))
             if c in m and p == "":
                 return "%s%d;" % (c, m[c])
             if c == "MT" and p == "":
@@ -249,6 +288,31 @@ class Amp:
             if c == "RL" and p == "":
                 return "RL%06X;" % (1 << min(self.band, 6))
             return "?;"
+
+    def atu_memory(self, p):
+        """AM; AM<bb>; AM<bb>,<t>,<l>,<c>; AM<bb>,-;"""
+        f = p.split(",") if p else []
+        erase = len(f) == 2 and f[1] == "-"
+        if len(f) > 4 or not all(x.isdigit() for x in (f[:1] if erase else f)):
+            return "?;"
+        band = int(f[0]) if f else self.band
+        if band > 10:
+            return "E1;"
+        if len(f) == 4:
+            m = tuple(int(x) for x in f[1:])
+            if m[0] > 1 or max(m) > 255:
+                return "E1;"
+        elif len(f) > 1 and not erase:
+            return "?;"
+        if len(f) > 1:
+            if self.tune_state == 2 or self.keyed() and (self.pa or self.drive >= 10):
+                return "E3;"
+            if erase:
+                self.atu_mem.pop(band, None)
+            else:
+                self.atu_mem[band] = m
+        m = self.atu_mem.get(band)
+        return "AM%02d,%d,%03d,%03d;" % ((band,) + m) if m else "AM%02d,-;" % band
 
 
 def crc16(data):
@@ -404,7 +468,8 @@ HELP = """commands:
   swr <x>         antenna SWR (default 1.2; > 3 makes a tune fail)
   band <0..10>    band the radio reports in AUTO mode
   temp <C>        heatsink temperature
-  fault <hex>     force fault flags (e.g. 2 = high SWR), 'fault 0' clears
+  fault <hex>     force fault flags (e.g. 2 = high SWR, 100 = control stalled), 'fault 0' clears
+  am old|ok       firmware before 0.3.3 (AM answers ?;) / normal
   fan stuck|ok    tacho reads 0 (fan blocked) / normal
   up ok|e2|e1|old answer to UP: arm with a token / refuse with E2 / reject the token
                   with E1 / old firmware (?;)
@@ -441,6 +506,8 @@ def console(amp):
                     amp.flags = amp.forced_flags
                 elif w[0] == "up":
                     amp.up_reply = {"ok": "UP1;", "e2": "E2;", "e1": "E1;", "old": "?;"}[w[1]]
+                elif w[0] == "am":
+                    amp.am_old = w[1] == "old"
                 elif w[0] == "fan":
                     amp.fan_stuck = w[1] == "stuck"
                 elif w[0] == "boot":

@@ -41,11 +41,12 @@ prints every command. While it runs, type on its console:
 | Command | Effect |
 |---|---|
 | `ptt on` / `ptt off` | rear PTT input: the radio transmits |
-| `drive <W>` | drive power while keyed (> 10 W trips "over driving", aborts a tune) |
+| `drive <W>` | drive power while keyed (> 10 W trips "over driving", 10 W or more aborts a tune, below 0.5 W counts as no carrier) |
 | `swr <x>` | antenna SWR (> 3 makes a tune fail, and trips "high SWR" with the ATU off) |
 | `band <0..10>` | band from the radio's band voltage (AUTO mode) |
 | `temp <C>` | heatsink temperature (> 70 °C sets the warning) |
-| `fault <hex>` | force fault flags, `fault 0` clears |
+| `fault <hex>` | force fault flags (`fault 100` = control stalled), `fault 0` clears |
+| `am old` / `am ok` | firmware before 0.3.3, `AM` answers `?;` / normal |
 | `fan stuck` / `fan ok` | fan tacho reads 0 although the PWM runs / normal |
 | `boot [nak N] [checksum]` | start the bootloader's XMODEM-1K update mode (like PA + BAND + POWER, then PA) |
 | `up ok` / `up e2` / `up e1` / `up old` | `UP`: arm with a token (default) / refuse with `E2` / reject the token with `E1` / old firmware (`?;`) |
@@ -63,7 +64,8 @@ At EOT the emulator writes what it received to `--fw-out` (default `xpa_received
 its SHA-256, so it can be compared with `shasum -a 256 test.xgf`. `boot nak 20` rejects every 20th block once
 (the bridge must resend it), `boot checksum` asks with NAK for the 8 bit checksum variant.
 
-The simulation is simple: output power is 11 × drive (max 125 W) with the PA in line, a tune takes 3 s,
+The simulation is simple: output power is 11 × drive (max 125 W) with the PA in line, a tune takes 3 s
+(and ends with "no carrier" if none starts within 2 s), the best tuner setting is always `1,018,007` and the SWR rises with the distance from it,
 `TX1` falls back after the `TO` timeout, and trips clear when PTT is released, as in the firmware.
 
 ## TX keying (`tools/cat_test/run.sh`)
@@ -85,6 +87,16 @@ It checks the update via `UP1` and token, the manual update mode with rejected b
 (the received file must be identical), and that `E3`, `E2`, a rejected token (`E1`) and old firmware stop the update
 before anything is erased. ArduinoJson is taken from `.pio/libdeps` after the first PlatformIO build, or from
 `ARDUINOJSON=/path/to/ArduinoJson/src`.
+
+## CAT driver (`tools/tuner_test/run.sh`)
+
+Runs the bridge's CAT driver and JSON layer (`src/cat/cat_port.cpp`, `src/amp_json.cpp`), compiled for the computer,
+against the emulator. It checks the tuner setting (`AM`: set, erase, band change, refusals), the tune results including
+"no carrier", the "control stalled" fault, and that older firmware without `AM` still works. Same requirements as above.
+
+```sh
+tools/tuner_test/run.sh
+```
 
 ## Radio links (`tools/rig_test/run.sh`, `tools/rig_sim.py`)
 
@@ -125,5 +137,7 @@ watch the amp follow. With a USB serial adapter (3.3 V) on the radio UART, `--se
 7. Radio link: follow a radio (or `rig_sim.py`) with band follow on, change bands on the radio, and check
    that the amp follows only while nothing is keyed and that the web page warns while the bands differ.
    Try PTT follow only into a dummy load, at low power.
-8. Amplifier firmware update: flash the current `.xgf` again on the *XPA firmware* tab and check that the amp
+8. Tuner panel (OpenXPA125B 0.3.3 or later), PA off, 1 to 5 W: store a setting, check *SWR out*, change the band and
+   back, and check that the setting is still there. Press *Tune* without a carrier: the result is "no carrier".
+9. Amplifier firmware update: flash the current `.xgf` again on the *XPA firmware* tab and check that the amp
    starts and comes back online on the bridge.

@@ -48,6 +48,18 @@ button.t.on{background:var(--acc);border-color:var(--acc);color:#fff}
 button.t:disabled,select:disabled,input:disabled{opacity:.45;cursor:default}
 .row2{display:flex;gap:8px;margin-top:10px}
 .row2>*{flex:1}
+.atum{margin-top:10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px}.atum summary{cursor:pointer;color:var(--dim)}.atum summary span{color:var(--text)}
+.atum svg{display:block;width:100%;max-width:460px;margin:8px auto 4px;background:var(--bg);border-radius:6px}
+.atum svg .w{stroke:var(--dim);stroke-width:2;fill:none}.atum svg .p{stroke:var(--acc);stroke-width:2.5;fill:none}
+.atum svg text{fill:var(--text);font-size:12px;text-anchor:middle}.atum svg .d{fill:var(--dim);font-size:11px}.atum svg .b{fill:var(--card);stroke:var(--dim);stroke-width:1.5}
+.atum .res{background:var(--bg);border-radius:6px;padding:8px 10px;margin-top:8px}.atum .res b{font-variant-numeric:tabular-nums}
+.seg{display:flex;gap:6px}
+.adj{display:grid;grid-template-columns:18px 34px 1fr 34px 62px;gap:6px;align-items:center;margin-top:10px}
+.adj input[type=range]{padding:0;border:0;background:none;accent-color:var(--acc)}
+.adj button{padding:5px 0}.adj input[type=number]{padding:5px 4px}
+.chips{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:5px}
+.chips button{padding:4px 0;font-size:11px;min-width:0}
+@media(max-width:480px){.chips{grid-template-columns:repeat(4,1fr)}}
 .txbtn{font-weight:600;padding:12px;user-select:none;-webkit-user-select:none;touch-action:none}
 .txbtn.on{background:var(--tx)!important;border-color:var(--tx)!important;color:#fff}
 .small{font-size:12px;color:var(--dim);margin-top:8px}
@@ -265,6 +277,30 @@ function send(obj,cb){
 }
 const setAmp=(n,set)=>send({amp:n,set});
 
+// ---- tuner calculation
+// The amp's ATU is an L network: coils in series, capacitors to ground on the PA or the antenna side (type 0 / 1).
+// Relay n = bit n. Capacitors (pF) are from the schematic. It gives no coil values; these (nH) are estimated:
+// each coil doubles the one before, 50 nH fits the specified 14 to 500 Ω range, and 400 nH for coil 3 fits an
+// SWR measured on 40 m. See docs/tuner.md.
+const ATU={l:[50,100,200,400,800,1600,3200,6400],c:[10,22,39,82,164,328,656,1312]};
+const BAND_MHZ={"160m":1.9,"80m":3.65,"60m":5.36,"40m":7.15,"30m":10.125,"20m":14.175,"17m":18.118,"15m":21.225,"12m":24.94,"10m":28.85,"6m":51};
+const atuSum=(k,bits)=>ATU[k].reduce((t,v,i)=>t+(bits>>i&1?v:0),0);
+// Antenna impedance r + jx that this setting transforms to 50 Ω: the conjugate of what the antenna socket
+// shows with 50 Ω at the PA side. Lossless parts, no stray L or C.
+function atuCalc(type,l,c,hz){
+  const w=2*Math.PI*hz,L=atuSum("l",l),C=atuSum("c",c),xl=w*L*1e-9,b=w*C*1e-12;
+  let r=50,x=0;
+  const shunt=()=>{const d=r*r+x*x,g=r/d,s=b-x/d,e=g*g+s*s;r=g/e;x=-s/e};
+  if(type)x+=xl,shunt();else shunt(),x+=xl;
+  x=-x;
+  const k=Math.sqrt(((r-50)**2+x*x)/((r+50)**2+x*x));
+  return{L,C,xl,xc:b?1/b:Infinity,r,x,swr:(1+k)/(1-k)};
+}
+const fmtL=v=>v<1000?v+" nH":(v/1000).toFixed(v%100?2:1)+" µH", fmtC=v=>v<1000?v+" pF":(v/1000).toFixed(2)+" nF";
+const fmtOhm=v=>v<9.95?v.toFixed(1):v<9999?v.toFixed(0):"9999";
+const fmtJ=x=>Math.abs(x)<.05?"0 Ω":(x<0?"−":"+")+"j"+fmtOhm(Math.abs(x))+" Ω";
+const fmtZ=(r,x)=>Math.abs(x)<.05?fmtOhm(r)+" Ω":`${fmtOhm(r)} ${x<0?"−":"+"} j${fmtOhm(Math.abs(x))} Ω`;
+
 // ---- amp cards
 function buildCards(){
   const g=$("#ampGrid");g.innerHTML="";
@@ -301,6 +337,17 @@ function buildCards(){
     <button class="t txbtn" style="display:none">Hold to transmit</button>
   </div>
   <div class="small"><span class="tr"></span> <span class="idv"></span></div>
+  <details class="atum" style="display:none"><summary>Tuner <span class="ams"></span></summary>
+    <div class="amd"></div>
+    <label class="small">Capacitors at the</label>
+    <div class="seg"><button class="t amt0">PA output</button><button class="t amt1">Antenna output</button></div>
+    ${["l","c"].map(k=>`<div class="adj"><b>${k.toUpperCase()}</b><button class="t am${k}m" aria-label="${k.toUpperCase()} down">−</button><input type="range" min="0" max="255" class="am${k}r" aria-label="${k.toUpperCase()}"><button class="t am${k}p" aria-label="${k.toUpperCase()} up">+</button><input type="number" min="0" max="255" class="am${k}" aria-label="${k.toUpperCase()} value"></div>
+    <div class="chips am${k}b">${ATU[k].map((v,i)=>`<button class="t" data-bit="${i}">${k==="l"?fmtL(v):fmtC(v)}</button>`).join("")}</div>`).join("")}
+    <div class="res amz" aria-live="polite"></div>
+    <div class="row2"><button class="t amset">Store and use</button><button class="t amrev">Discard</button><button class="t amdel">Erase</button></div>
+    <div class="small">Nothing changes in the amplifier until you press <b>Store and use</b>. To find a match: PA off, ATU on, a carrier of
+      1 to 5 W, and watch SWR out. The coil values are estimates, so take L and the impedance as a guide.</div>
+  </details>
   <div class="row2" style="justify-content:flex-end">
     <div style="flex:0 0 150px"><label class="small" style="margin:0">CAT TX timeout (s)</label><input type="number" min="1" max="600" class="to"></div>
     <button class="t ka" style="flex:0 0 150px;align-self:end">TX keep-alive</button>
@@ -319,12 +366,82 @@ function buildCards(){
     c.querySelector(".to").onchange=e=>setAmp(n,{txTimeout:+e.target.value});
     c.querySelector(".ka").onclick=()=>setAmp(n,{txKeepAlive:!(amps[n]&&amps[n].txKeepAlive)});
     c.querySelector(".off").onclick=()=>{if(confirm(`Switch amp ${n} off? It cannot be switched on again over the network.`))setAmp(n,{power:false})};
+    // Tuner by hand: am.draft holds the changed setting until it is stored, discarded or the band changes
+    const am=c.querySelector(".atum"),cur=()=>am.draft||atuStored(amps[n]);
+    const edit=ch=>{if(!amps[n]||!amps[n].atuMatch)return;am.draft={...cur(),...ch};renderAtu(n)};
+    [0,1].forEach(t=>c.querySelector(".amt"+t).onclick=()=>edit({type:t}));
+    for(const k of ["l","c"]){
+      const set=v=>edit({[k]:Math.max(0,Math.min(255,Math.round(+v)||0))});
+      c.querySelector(`.am${k}r`).oninput=e=>set(e.target.value);
+      c.querySelector(`.am${k}`).onchange=e=>set(e.target.value);
+      c.querySelector(`.am${k}m`).onclick=()=>set(cur()[k]-1);
+      c.querySelector(`.am${k}p`).onclick=()=>set(cur()[k]+1);
+      c.querySelectorAll(`.am${k}b button`).forEach(b=>b.onclick=()=>set(cur()[k]^(1<<+b.dataset.bit)));
+    }
+    c.querySelector(".amrev").onclick=()=>{am.draft=null;renderAtu(n)};
+    c.querySelector(".amset").onclick=()=>{
+      const a=amps[n]&&amps[n].atuMatch;
+      if(a)send({amp:n,set:{atuMatch:{band:a.band,...cur()}}},r=>atuMatchDone(n,r));
+    };
+    c.querySelector(".amdel").onclick=()=>{
+      const a=amps[n]&&amps[n].atuMatch;
+      if(a&&confirm(`Erase the stored match for ${a.band}? With the ATU on, the amplifier then tries to tune at the next transmission.`))
+        send({amp:n,set:{atuMatch:{band:a.band,erase:true}}},r=>atuMatchDone(n,r));
+    };
     const tx=c.querySelector(".txbtn");
     tx.onpointerdown=e=>{e.preventDefault();tx.setPointerCapture(e.pointerId);startTx(n)};
     ["pointerup","pointercancel","lostpointercapture"].forEach(ev=>tx.addEventListener(ev,()=>stopTx(n)));
     if(amps[n])renderAmp(n);
   }
   showEnabled();
+}
+function atuMatchDone(n,r){
+  const x=(r.results||[])[0]||{};
+  if(r.error||r.ok===false){toast(r.error||`${x.cmd} ${x.error||x.status}`,true);return}
+  $("#amp"+n+" .atum").draft=null;
+  renderAtu(n);
+  toast("Match "+((x.cmd||"").includes("-")?"erased":"stored"));
+}
+const atuStored=s=>{const a=s&&s.atuMatch;return a&&a.stored?{type:a.type,l:a.l,c:a.c}:{type:0,l:0,c:0}};
+// Frequency for the tuner calculation: the followed radio's if it is on the amp's band, else the band centre
+function atuFreq(s){
+  const r=s.radio||{};
+  return r.online&&r.freq&&r.band===s.band?[r.freq,"radio"]:[(BAND_MHZ[s.band]||7.1)*1e6,"band centre"];
+}
+function atuDrawing(m,v){
+  const cap=x=>`<path class="p" d="M${x} 50V84M${x-13} 84H${x+13}M${x-13} 91H${x+13}M${x} 91V112M${x-10} 112H${x+10}M${x-6} 116H${x+6}"/><circle cx="${x}" cy="50" r="3" fill="var(--acc)"/><text x="${x+(m.type?-20:20)}" y="84" style="text-anchor:${m.type?"end":"start"}">${fmtC(v.C)}</text><text class="d" x="${x+(m.type?-20:20)}" y="99" style="text-anchor:${m.type?"end":"start"}">−j${fmtOhm(v.xc)} Ω</text>`;
+  return `<svg viewBox="0 0 460 126" role="img" aria-label="Signal path: PA output, ${m.c&&!m.type?"capacitors to ground, ":""}${m.l?"coils in series, ":""}${m.c&&m.type?"capacitors to ground, ":""}antenna">
+<rect class="b" x="10" y="32" width="62" height="36" rx="5"/><text x="41" y="48">PA</text><text class="d" x="41" y="62">50 Ω</text>
+<rect class="b" x="388" y="32" width="62" height="36" rx="5"/><text x="419" y="54">Antenna</text>
+<path class="w" d="M72 50H${m.l?186:388}${m.l?"M274 50H388":""}"/>
+${m.l?`<path class="p" d="M186 50${"a11 11 0 0 1 22 0".repeat(4)}"/><text x="230" y="28">${fmtL(v.L)}</text><text class="d" x="230" y="72">+j${fmtOhm(v.xl)} Ω</text>`:'<text class="d" x="230" y="42">no coil in line</text>'}
+${m.c?cap(m.type?340:120):""}</svg>`;
+}
+function renderAtu(n){
+  const s=amps[n],am=$("#amp"+n+" .atum"),a=s&&s.atuMatch;if(!am)return;
+  am.style.display=a?"":"none";
+  if(!a)return;
+  if(am.dataset.band!==a.band){am.dataset.band=a.band;am.draft=null}
+  const q=k=>am.querySelector(k),old=atuStored(s),m=am.draft||old,changed=!!am.draft&&(!a.stored||["type","l","c"].some(k=>m[k]!==old[k]));
+  const text=x=>x.l||x.c?[x.l?fmtL(atuSum("l",x.l)):"",x.c?fmtC(atuSum("c",x.c))+(x.type?" at the antenna":" at the PA"):""].filter(Boolean).join(" + "):"straight through";
+  q(".ams").textContent=`${a.band}: `+(a.stored?text(old):"no match stored")+(changed?" (changed, not stored)":"")+(s.atu?"":" · ATU off");
+  const [hz,src]=atuFreq(s),v=atuCalc(m.type,m.l,m.c,hz);
+  const key=JSON.stringify([m,Math.round(hz/1000),src,changed]);
+  if(am._key!==key){  // redraw only on a change
+    am._key=key;
+    q(".amd").innerHTML=atuDrawing(m,v);
+    [0,1].forEach(t=>q(".amt"+t).classList.toggle("on",m.type===t));
+    for(const k of ["l","c"]){
+      q(`.am${k}r`).value=m[k];
+      q(`.am${k}`).value=m[k];
+      am.querySelectorAll(`.am${k}b button`).forEach(b=>{const on=!!(m[k]>>+b.dataset.bit&1);b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)});
+    }
+    q(".amz").innerHTML=`At ${(hz/1e6).toFixed(3)} MHz (${src}) `+(m.l||m.c
+      ?`this brings an antenna of about <b>${fmtZ(v.r,v.x)}</b> (SWR ${v.swr>=99.5?"over 99":v.swr.toFixed(v.swr<10?1:0)}) to 50 Ω. Compensation: resistance <b>${fmtOhm(v.r)} → 50 Ω</b>, reactance <b>${fmtJ(-v.x)}</b>.`
+      :"the tuner changes nothing: it suits an antenna of <b>50 Ω</b>.");
+  }
+  const lock=!s.online||(s.tune||{}).state==="running"||(!!s.ptt&&!!s.pa);
+  q(".amset").disabled=lock||(a.stored&&!changed);q(".amdel").disabled=lock||!a.stored;q(".amrev").disabled=!am.draft;
 }
 // Only amps that are enabled in the settings are shown and offered in the
 // CAT console and firmware update pickers.
@@ -408,7 +525,8 @@ function renderAmp(n){
   bl.classList.toggle("on",!!s.backlight);bl.textContent=s.backlight===null?"LCD light –":s.backlight?"LCD light on":"LCD light off";
   const t=s.tune||{};
   q(".tune").disabled=!s.online||t.state==="running";q(".tune").textContent=t.state==="running"?"Tuning…":"Tune";
-  q(".tr").textContent=t.state&&t.state!=="none"?`Last tune: ${t.state}${t.metric!==null?` (metric ${t.metric})`:""}${t.word&&t.word!=="000000"?`, ATU ${t.word}`:""}.`:"";
+  q(".tr").textContent=t.state&&t.state!=="none"?`Last tune: ${t.state}${t.metric!==null?` (metric ${t.metric})`:""}${t.word&&t.word!=="000000"?`, ATU ${t.word}`:""}.`+(t.state==="no carrier"?" The radio must send a carrier of 0.5 to 10 W within 2 s.":""):"";
+  renderAtu(n);
   q(".idv").textContent=s.fw?`${s.id} ${s.fw}`:"";
   const tx=q(".txbtn");tx.style.display=info.allowNetTx?"":"none";tx.disabled=!s.online;
   const r=s.radio||{},rb=q(".radio"),mm=q(".mm");

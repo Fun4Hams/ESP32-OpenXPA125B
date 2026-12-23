@@ -6,7 +6,8 @@ makes them available over IP, and lets them follow the band (and optionally the 
 SDRs that drive them: Hamlib rigctld, TCI, FlexRadio, N1MM UDP, and Kenwood/Elecraft, Yaesu, Icom/Xiegu CI-V
 and FT-817 CAT over a serial port or TCP ([docs/radios.md](docs/radios.md)).
 
-**Status: 0.2.1.** New in 0.2.0: radio links ([docs/radios.md](docs/radios.md)), tested with a Hermes Lite 2 on
+**Status: 0.3.0.** New: support for OpenXPA125B 1.0.0 (written for 1.0.0-rc2) with a tuner panel that shows and sets the
+matching network of each band ([docs/tuner.md](docs/tuner.md)), tested against the emulator only so far. New in 0.2.0: radio links ([docs/radios.md](docs/radios.md)), tested with a Hermes Lite 2 on
 Thetis over TCI and Kenwood CAT on TCP, a Yaesu FTX-1 as type `yaesu` over TCP and through Hamlib rigctld (band and PTT follow); the other types against the radio simulator (`tools/rig_sim.py`) and its host test only.
 Before that (0.1.9): CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
 WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/api.md)), firmware
@@ -47,7 +48,7 @@ the CAT master. Setup, wiring and the safety notes: [docs/radios.md](docs/radios
 Open `http://openxpa.local/` (or the IP) and log in. Tabs:
 
 * **Amplifiers:** one card per amp that is enabled in the settings, with live meters, fan PWM and speed, faults and controls for each amp (PA, ATU, AUTO/MANUAL,
-  band, tune, CAT TX timeout, TX keep-alive, LCD backlight, power off), the radio it follows with a band mismatch warning, and a *Hold to transmit* button when network TX is allowed.
+  band, tune, tuner setting ([docs/tuner.md](docs/tuner.md)), CAT TX timeout, TX keep-alive, LCD backlight, power off), the radio it follows with a band mismatch warning, and a *Hold to transmit* button when network TX is allowed.
   Below the amps, one card per radio link (frequency, band, TX, connection state). The page sends
   `TX1` when the button is pressed (the bridge keeps the amp keyed) and `TX0` when it is released or
   the page loses focus; if the page disconnects, the bridge sends `TX0` itself.
@@ -227,8 +228,8 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 * One command at a time per port, then wait for its reply (150 ms timeout). User commands go
   before polling. After 3 missed replies an amp counts as offline and is probed with `ID;` every 2 s.
 * Polling: `MT ST PT PE` every 250 ms (per amp, configurable), `FP FR` every second,
-  `PS OP AT BM BN TO BL TX TU TR` every 2 s, `TU` fast while a tune runs. `FP`, `FR` and `BL` are no longer
-  polled once the amp answers them with `?;` (OpenXPA125B older than 0.2.8), until it comes back online. Every reply updates a cached state, and changes are reported to
+  `PS OP AT BM BN TO BL TX TU TR AM` every 2 s, `TU` fast while a tune runs. `FP`, `FR`, `BL` and `AM` are no longer
+  polled once the amp answers them with `?;` (OpenXPA125B older than 0.2.8, `AM`: 0.3.3), until it comes back online. Every reply updates a cached state, and changes are reported to
   listeners (web API and MQTT).
 * **Network keying:** `TX1` keys, `TX0` releases. While keyed the bridge repeats `TX1` 2 s before
   the amplifier's timeout (`TO`) runs out, until `TX0`. A web page that disconnects while keyed gets
@@ -262,9 +263,11 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 | `tools/xpa_emulator.py` | XPA125B emulator on a serial port, for tests without an amplifier |
 | `tools/bridge_test.py` | network test of a running bridge |
 | `tools/flasher_test/` | host test of the XMODEM-1K firmware update sender against the emulator |
+| `tools/tuner_test/` | host test of the CAT driver and JSON layer against the emulator |
 | `tools/rig_sim.py` | simulated radio in every supported protocol (TCP, UDP, serial) |
 | `tools/rig_test/` | host test of the radio protocols, also over sockets against `rig_sim.py` |
 | `docs/radios.md` | radios and SDRs: types, setup, wiring, band and PTT follow |
+| `docs/tuner.md` | tuner setting by hand, coil values and how they were estimated |
 | `docs/testing.md` | how to test |
 | `docs/images/` | web page screenshots and wiring diagrams (SVG) |
 | `docs/cat-protocol.md` | CAT protocol of the amplifier firmware |

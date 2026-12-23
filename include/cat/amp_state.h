@@ -11,7 +11,7 @@ enum AmpChange : uint32_t {
   CH_METERS = 1 << 2,    // AL SI SO PI PO TP CU VO
   CH_STATUS = 1 << 3,    // ST, PT, PE, TX (keying)
   CH_SETTINGS = 1 << 4,  // PS, OP, AT, BM, BN, TO, BL
-  CH_TUNE = 1 << 5,      // TU, TR
+  CH_TUNE = 1 << 5,      // TU, TR, AM
   CH_DEBUG = 1 << 6,     // RA, RL
   CH_FAN = 1 << 7,       // FP, FR
   CH_RADIO = 1 << 8,     // the radio this amp follows (frequency, TX, band mismatch)
@@ -54,9 +54,18 @@ struct AmpState {
   int32_t fanRpm = -1;     // FR, RPM (2 pulses per revolution)
   int32_t fanPulses = -1;  // FR, tacho pulses per second x10
 
-  int8_t tuneState = -1;   // TU 0 none, 1 ok, 2 running, 3 failed, 4 aborted
+  int8_t tuneState = -1;   // TU 0 none, 1 ok, 2 running, 3 failed, 4 aborted,
+                           // 5 no carrier (OpenXPA125B 0.3.4)
   int32_t tuneMetric = -1; // TR
   int32_t tuneWord = -1;   // TR, stored ATU word (hex)
+
+  // AM (OpenXPA125B 0.3.3): stored ATU match of atuBand. Only valid for the
+  // band in use while atuBand == band.
+  int8_t atuBand = -1;     // -1 = not read yet
+  int8_t atuStored = -1;   // 0 = no match stored, 1 = stored
+  int16_t atuType = -1;    // 0 = capacitors on the amp side, 1 = antenna side
+  int16_t atuL = -1;       // inductor relays, 0..255
+  int16_t atuC = -1;       // capacitor relays, 0..255 (about 10 pF per step)
 
   AmpMeters meters;
   int32_t raw[12];         // RA

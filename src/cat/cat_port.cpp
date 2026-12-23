@@ -261,6 +261,8 @@ void CatPort::schedulePolls() {
     add("PT;");
     add("PE;");
     if (state_.tuneState == 2) add("TU;");
+    // band changed: read its ATU match now, not only at the next slow poll
+    if (state_.atuBand >= 0 && state_.atuBand != state_.band && !(unsupported_ & 8)) add("AM;");
   }
   if (now - lastFan_ >= POLL_FAN_MS) {
     lastFan_ = now;
@@ -279,6 +281,7 @@ void CatPort::schedulePolls() {
     add("TX;");
     add("TU;");
     add("TR;");
+    if (!(unsupported_ & 8)) add("AM;");
   }
 }
 
@@ -323,11 +326,12 @@ void CatPort::finish(CatStatus st, const String &reply) {
     if (!state_.online) setOnline(true);
   }
 
-  // Older OpenXPA125B firmware does not know FP, FR and BL: stop polling them
+  // Older OpenXPA125B firmware does not know FP, FR, BL and AM: stop polling them
   if (st == CatStatus::Error && p.poll && reply == "?;") {
     if (p.cmd == "FP;") unsupported_ |= 1;
     else if (p.cmd == "FR;") unsupported_ |= 2;
     else if (p.cmd == "BL;") unsupported_ |= 4;
+    else if (p.cmd == "AM;") unsupported_ |= 8;
   }
 
   CatResult r{st, p.cmd, reply, ""};
@@ -370,11 +374,12 @@ static int parseList(const String &v, int32_t *out, int max, int base = 10) {
   return n;
 }
 
-void CatPort::parseReply(const String &reply, bool) {
+void CatPort::parseReply(const String &reply, bool fromPoll) {
   String c = reply.substring(0, 2);
   String v = reply.substring(2, reply.length() - 1);
   int32_t n = v.toInt();
   uint32_t ch = 0;
+  const int8_t oldTune = state_.tuneState;
 
   auto set8 = [&](int8_t &f, int32_t val, uint32_t bit) {
     if (f != (int8_t)val) { f = (int8_t)val; ch |= bit; }
@@ -422,6 +427,24 @@ void CatPort::parseReply(const String &reply, bool) {
       set32(state_.tuneWord, strtol(v.substring(b + 1).c_str(), nullptr, 16), CH_TUNE);
     }
   }
+  else if (c == "AM") {
+    // AM<bb>,<t>,<l>,<c> or AM<bb>,- (no match stored). A poll reads the band
+    // in use; replies for other bands (raw commands) are not kept.
+    int32_t f[4];
+    int comma = v.indexOf(',');
+    int band = comma > 0 ? v.substring(0, comma).toInt() : -1;
+    bool empty = comma > 0 && v.substring(comma + 1) == "-";
+    if ((empty || parseList(v, f, 4) == 4) && (fromPoll || band == state_.band)) {
+      auto set16 = [&](int16_t &x, int32_t val) {
+        if (x != (int16_t)val) { x = (int16_t)val; ch |= CH_TUNE; }
+      };
+      set8(state_.atuBand, band, CH_TUNE);
+      set8(state_.atuStored, empty ? 0 : 1, CH_TUNE);
+      set16(state_.atuType, empty ? -1 : f[1]);
+      set16(state_.atuL, empty ? -1 : f[2]);
+      set16(state_.atuC, empty ? -1 : f[3]);
+    }
+  }
   else if (c == "AL") set32(state_.meters.alc, n, CH_METERS);
   else if (c == "SI") set32(state_.meters.swrIn, n, CH_METERS);
   else if (c == "SO") set32(state_.meters.swrOut, n, CH_METERS);
@@ -453,6 +476,9 @@ void CatPort::parseReply(const String &reply, bool) {
     }
   }
   else if (c == "RL") set32(state_.relayWord, strtol(v.c_str(), nullptr, 16), CH_DEBUG);
+
+  // tune finished: read its result (TR) and the stored match (AM) right away
+  if (oldTune == 2 && state_.tuneState != 2) lastSlow_ = millis() - POLL_SLOW_MS;
 
   if (ch) notify(ch);
 }

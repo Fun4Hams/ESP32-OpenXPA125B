@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+* Supports the CAT commands of OpenXPA125B 1.0.0 (written for 1.0.0-rc2). Older amplifier firmware still works.
+* Tuner panel on each amplifier card ([docs/tuner.md](docs/tuner.md)): signal path with the capacitors at the PA or the
+  antenna output, L and C with their values, and the antenna impedance R ± jX the setting brings to 50 Ω. Store it for the
+  band in use, or erase it. The coil values are estimates, the schematic gives none.
+* `atuMatch` in the amp state and as set field (REST, WebSocket, MQTT `set/atuMatch`), from the CAT command `AM`.
+* Tune result `no carrier` (`TU` state 5), and fault `control stalled` (`ST` bit 8), which counts as a protection trip.
+* The tune result and the stored match are read right after a tune instead of up to 2 s later.
+* Emulator: `AM`, tuning only with a carrier, fault bit 8. New host test `tools/tuner_test/`.
+
 ## 0.2.3
 * TX watchdog for other applications: new switch per amplifier, *TX keep-alive* (`txKeepAlive`, default on =
   as before). Switched off, the bridge no longer repeats a `TX1` from the network: the application has to

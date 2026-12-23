@@ -11,6 +11,7 @@ void ampStateToJson(int i, JsonObject o);
 
 // Turn a set request into CAT commands, in a safe order.
 // Accepted keys: pa, atu, bandMode, band, txTimeout, backlight, tune, tx, power,
+// atuMatch (object, see docs/api.md),
 // and txKeepAlive, a setting of the bridge that goes to 'bridge': pass it to
 // applyBridgeSet() before sending the commands. cmds may then be empty.
 // Returns false and sets err on the first invalid value.
@@ -39,6 +40,6 @@ const char *tuneStateName(int s);
 bool rawCommandAllowed(const String &cmd, String &err);
 
 // Fault flag names (ST bits)
-extern const char *const kFlagNames[8];
-constexpr int32_t kTripMask = 0x007B;     // bits that take the PA out of line
+extern const char *const kFlagNames[9];
+constexpr int32_t kTripMask = 0x017B;     // bits that take the PA out of line
 constexpr int32_t kWarningMask = 0x0084;  // high power, over temperature

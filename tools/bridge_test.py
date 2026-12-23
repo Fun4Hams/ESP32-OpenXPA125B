@@ -11,7 +11,8 @@ library is needed, also for the MQTT check.
 
 --write toggles the ATU of each online amp and sets it back (the amp must not
 be keyed). --tx keys amp 1 with TX1 for TO + 3 s (about 13 s; the bridge has to
-rekey before the amp's timeout) and releases it with TX0:
+rekey before the amp's timeout) and releases it with TX0, then switches the TX
+keep-alive off, checks that a single TX1 ends by itself, and restores it:
 ONLY use it with the emulator or into a dummy load.
 """
 import argparse
@@ -271,6 +272,9 @@ def main():
                 return s
 
             _, s0 = b.req("GET", "/api/amps/1")
+            keep = s0.get("txKeepAlive")  # None before bridge 0.2.3
+            if keep is False:
+                b.req("POST", "/api/amps/1", {"txKeepAlive": True})
             hold_s = (s0.get("txTimeout") or 10) + 3  # longer than TO: the bridge must rekey
             t0 = time.time()
             st, r = b.req("POST", "/api/amps/1/tx", {"on": True})
@@ -289,6 +293,20 @@ def main():
             if s_end.get("ptt") or s_end.get("catTx"):
                 b.req("DELETE", "/api/amps/1/tx")
 
+            if keep is not None:
+                # keep-alive off: a single TX1 must fall back by the amp's timeout
+                st, r = b.req("POST", "/api/amps/1", {"txKeepAlive": False})
+                report(st == 200 and r["state"].get("txKeepAlive") is False, "amp1 TX keep-alive off")
+                b.req("POST", "/api/amps/1/tx", {"on": True})
+                time.sleep(0.6)
+                keyed = bool(snap(time.time()).get("ptt"))
+                time.sleep((s0.get("txTimeout") or 10) + 1)
+                dropped = not snap(time.time()).get("ptt")
+                report(keyed and dropped, "amp1 releases by its timeout without a repeated TX1",
+                       "keyed %s, released %s" % (keyed, dropped))
+                b.req("DELETE", "/api/amps/1/tx")
+                b.req("POST", "/api/amps/1", {"txKeepAlive": keep})
+
     if a.mqtt:
         try:
             seen = mqtt_collect(a.mqtt, a.mqtt_port, a.mqtt_user, a.mqtt_password,
@@ -303,12 +321,12 @@ def main():
             for t in bridge:
                 print("     %s  %s" % (t, seen[t][:70].decode(errors="replace")))
             n_amps = len([x for x in amps if x.get("enabled")])
-            report(not ha or len(ha) % 21 == 0, "Home Assistant discovery",
-                   "%d entities (%s)" % (len(ha), "off" if not ha else "%d per amp, %d amps" % (21, len(ha) // 21)))
+            report(not ha or len(ha) % 27 == 0, "Home Assistant discovery",
+                   "%d entities (%s)" % (len(ha), "off" if not ha else "%d per amp, %d amps" % (27, len(ha) // 27)))
             for t in ha[:3]:
                 print("     %s" % t)
-            if n_amps and ha and len(ha) // 21 != n_amps:
-                print("     note: %d enabled amps but discovery for %d" % (n_amps, len(ha) // 21))
+            if n_amps and ha and len(ha) // 27 != n_amps:
+                print("     note: %d enabled amps but discovery for %d" % (n_amps, len(ha) // 27))
 
     print("\n%d passed, %d failed" % (ok_count, fail_count))
     return 1 if fail_count else 0

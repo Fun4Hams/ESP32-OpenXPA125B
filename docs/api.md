@@ -14,7 +14,7 @@ Amplifiers are numbered from 1. Values are in physical units; `null` means not k
   "id": "OpenXPA125B", "fw": "0.2.8",
   "power": true, "pa": true, "paInLine": false, "atu": true,
   "bandMode": "AUTO", "band": "20m", "bandIndex": 5,
-  "ptt": false, "catTx": false, "txHold": false, "txTimeout": 10, "backlight": true,
+  "ptt": false, "catTx": false, "txHold": false, "txTimeout": 10, "txKeepAlive": true, "backlight": true,
   "flags": 0, "faults": [], "trip": false, "warning": false,
   "tune": {"state": "ok", "metric": 412, "word": "01A2B3"},
   "meters": {"powerIn": 4.2, "powerOut": 98.5, "swrIn": 1.05, "swrOut": 1.21,
@@ -53,7 +53,8 @@ amp in this order:
 | `band` | `"160m"` … `"6m"`, or index 0…10 | `BNxx` (switches to MANUAL) |
 | `pa` | `true` / `false` (also 1/0, "ON"/"OFF") | `OP1` / `OP0` |
 | `atu` | `true` / `false` | `AT1` / `AT0` |
-| `txTimeout` | 1…600 s | `TOn` |
+| `txTimeout` | 1…600 s | `TOn` (stored in the amp) |
+| `txKeepAlive` | `true` / `false` | none: stored on the bridge, applied before the other fields (see *TX watchdog*) |
 | `backlight` | `true` / `false` | `BL1` / `BL0` (LCD backlight, stored in the amp) |
 | `tune` | `true` | `TU1` (needs a carrier < 10 W) |
 | `tx` | `true` / `false` | `TX1` / `TX0` (see below) |
@@ -68,9 +69,33 @@ MQTT) the bridge keeps the amp keyed: it repeats `TX1` 2 s before the amp's own 
 `txTimeout`, default 10 s) runs out, until a `TX0` is sent from any interface, `PS0` switches the
 amp off, or the amp stops answering. The state shows this as `txHold`.
 
-Safety: a WebSocket client (the web page) that disconnects while it holds an amp keyed gets a `TX0`
+### TX watchdog for your own application
+
+With `txHold` the amp's timeout only protects against a failure of the bridge: if the application that sent
+`TX1` over REST or MQTT crashes, the bridge keeps the amp keyed. To make the timeout watch the application, switch
+the bridge's repeat off with `txKeepAlive: false` (per amp, stored on the bridge, default `true`):
+
+* Each `TX1` is passed to the amp once and starts its timer (`txTimeout`). The application has to repeat `TX1`
+  before the timer runs out, for example every third of `txTimeout`. Without a repeat the amp goes back to receive
+  by itself. `TX0` still releases at once. `txHold` stays `false`.
+* Switching it off while the amp is held ends the repeat at once; the amp releases when its timer runs out,
+  unless a client repeats `TX1`.
+* PTT follow is not affected: there the bridge is the sender, and it repeats `TX1` only while the radio transmits.
+* The web page's *Hold to transmit* button repeats `TX1` itself while it is pressed.
+
+```sh
+curl -u admin:admin -d '{"txTimeout":5,"txKeepAlive":false}' http://openxpa.local/api/amps/1
+# while transmitting, every 1-2 s:
+curl -u admin:admin -d '{"on":true}' http://openxpa.local/api/amps/1/tx
+```
+
+MQTT: publish `ON` to `base/ampN/tx` repeatedly, `OFF` to release.
+
+### Safety
+
+A WebSocket client (the web page) that disconnects while it holds an amp keyed gets a `TX0`
 sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `TX1` there must send
-`TX0`. `TX1` from the network is refused when `access.allowNetTx` is off; `TX0` always works.
+`TX0`, or use the TX watchdog above. `TX1` from the network is refused when `access.allowNetTx` is off; `TX0` always works.
 
 ## REST
 
@@ -81,8 +106,8 @@ sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `T
 | GET | `/api/amps` | | array of all amp states |
 | GET | `/api/amps/<n>` | | state of amp n |
 | POST | `/api/amps/<n>` | set fields, e.g. `{"pa": true, "band": "20m"}` | `{"ok", "results": [...], "state"}`; 409 if a command failed |
-| GET | `/api/amps/<n>/tx` | | `{"catTx", "txHold", "ptt", "txTimeout"}` |
-| POST | `/api/amps/<n>/tx` | `{"on": true}` (TX1) / `{"on": false}` (TX0) | `{"ok", "results", "catTx", "txHold", "txTimeout"}` |
+| GET | `/api/amps/<n>/tx` | | `{"catTx", "txHold", "ptt", "txTimeout", "txKeepAlive"}` |
+| POST | `/api/amps/<n>/tx` | `{"on": true}` (TX1) / `{"on": false}` (TX0) | `{"ok", "results", "catTx", "txHold", "txTimeout", "txKeepAlive"}` |
 | DELETE | `/api/amps/<n>/tx` | | TX0 |
 | POST | `/api/amps/<n>/cat` | `{"cmd": "RA;"}` | `{"cmd", "status", "reply"}` |
 | GET | `/api/rigs` | | array of all radio links, see below |
@@ -164,7 +189,7 @@ types: within 4 poll intervals, at least 3 s; TCI and Flex: while connected; N1M
 within 15 minutes). `status` is the last message (connect errors, unsupported commands). `amps` are the amps
 that follow this link.
 
-Configuration (`/api/config`): each entry of `amps` has `rig` (0 = none, 1…), `followBand` and `followTx`;
+Configuration (`/api/config`): each entry of `amps` has `txKeepAlive`, `rig` (0 = none, 1…), `followBand` and `followTx`;
 `rigs` is an array with `name`, `type` (`none`, `rigctld`, `tci`, `flex`, `n1mm`, `external`, `kenwood`,
 `yaesu`, `civ`, `ft817`), `transport` (`tcp` or `serial`), `host`, `port`, `uart`, `rxPin`, `txPin`, `baud`,
 `invert`, `civAddr` (hex text), `channel`, `listenOnly` and `pollMs`. See [radios.md](radios.md).
@@ -204,9 +229,9 @@ Configure under `mqtt` in `/api/config` (`enabled`, `host`, `port`, `user`, `pas
 | `base/ampN/availability` | out, retained | `online` / `offline`: amp answers on CAT |
 | `base/ampN/state` | out, retained | state JSON; meters at most once a second |
 | `base/ampN/set` | in | set fields as JSON, e.g. `{"pa":true}` |
-| `base/ampN/set/<field>` | in | one field as text: `set/pa` `ON`, `set/band` `20m`, `set/bandMode` `AUTO`, `set/tune` `ON`, `set/backlight` `OFF`, `set/power` `OFF` |
+| `base/ampN/set/<field>` | in | one field as text: `set/pa` `ON`, `set/band` `20m`, `set/bandMode` `AUTO`, `set/tune` `ON`, `set/backlight` `OFF`, `set/txTimeout` `5`, `set/txKeepAlive` `OFF`, `set/power` `OFF` |
 | `base/ampN/result` | out | results of set commands, or `{"ok":false,"error":...}` |
-| `base/ampN/tx` | in | `ON` = TX1 (held until `OFF`), `OFF` = TX0 |
+| `base/ampN/tx` | in | `ON` = TX1 (held until `OFF`; with `txKeepAlive` off repeat it within `txTimeout`), `OFF` = TX0 |
 | `base/ampN/cat` | in | raw CAT command; answer on `base/ampN/cat/reply` |
 | `base/rigN/state` | out, retained | radio link N as in `/api/rigs/<n>`, at most 4 times a second |
 | `base/rigN/set` | in | link of type `external`: a frequency (`14.074`, `14074`, `14074000`) or `{"freq":14074000,"tx":false}`; errors on `base/rigN/result` |
@@ -221,6 +246,6 @@ retained message); the serial console logs `ignoring retained command`.
 With `mqtt.haDiscovery` set, each enabled amp appears as a device (prefix `mqtt.haPrefix`,
 default `homeassistant`): sensors for output/input power, SWR, temperature, current, voltage,
 fan PWM, fan speed, ALC, tune result, faults and the followed radio's frequency; binary sensors for keyed, PA in line,
-protection trip, warning and band mismatch; switches for PA, ATU and LCD backlight; selects for band and band mode; a number for the CAT TX timeout; and
+protection trip, warning and band mismatch; switches for PA, ATU, LCD backlight and TX keep-alive (*Bridge keeps TX alive*); selects for band and band mode; a number for the CAT TX timeout; and
 buttons for tune and power off. Network TX and the amplifier firmware update are deliberately not exposed in Home Assistant or MQTT.
 Switching discovery off removes the entities again.

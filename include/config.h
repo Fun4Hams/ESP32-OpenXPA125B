@@ -37,7 +37,8 @@
 #define POLL_OFFLINE_MS 2000       // probe interval while an amp is offline
 
 // Network keying: TX1 keys, TX0 releases. After TX1 the bridge repeats TX1
-// 2 s before the amplifier's timeout (TO) until TX0 (see CatPort::txHold).
+// 2 s before the amplifier's timeout (TO) until TX0 (see CatPort::txHold),
+// unless the amp's txKeepAlive setting is off.
 
 // Network
 #define WIFI_CONNECT_TIMEOUT_MS 20000  // then the setup AP is started

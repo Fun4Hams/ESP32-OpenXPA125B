@@ -16,7 +16,8 @@ raw `TX1;` and invalid set requests are refused, loads the web page and listens 
 
 * `--write` toggles the ATU of every online amp and sets it back.
 * `--tx` keys amp 1 with `TX1` for the amp's `TO` + 3 s (so the bridge has to rekey), releases it with
-  `TX0` and prints a timeline of the bridge state and the amp's own `TX;` / `PT;` replies. Use the IP
+  `TX0` and prints a timeline of the bridge state and the amp's own `TX;` / `PT;` replies. Then it switches the TX
+  keep-alive off, checks that a single `TX1` ends by the amp's timeout, and restores the setting. Use the IP
   address as `--host` if `.local` names resolve slowly on your computer. **Only with the emulator, or with the radio off / into a dummy load.**
 
 The script exits with 1 if anything failed.
@@ -64,6 +65,12 @@ its SHA-256, so it can be compared with `shasum -a 256 test.xgf`. `boot nak 20` 
 
 The simulation is simple: output power is 11 × drive (max 125 W) with the PA in line, a tune takes 3 s,
 `TX1` falls back after the `TO` timeout, and trips clear when PTT is released, as in the firmware.
+
+## TX keying (`tools/cat_test/run.sh`)
+
+Runs the bridge's CAT driver (`src/cat/cat_port.cpp`, compiled for the computer) against the emulator, no hardware
+needed (g++ or clang and python3, about 35 s): `TX1` held past the timeout, TX keep-alive off (release without a
+repeat, keyed with the application's own repeats), `TX0`, and PTT follow with keep-alive off.
 
 ## Firmware update sender (`tools/flasher_test/run.sh`)
 

@@ -471,7 +471,7 @@ void Rigs::followAmp(int i, uint32_t now) {
       p.send(want ? "TX1;" : "TX0;", [i, t0](const CatResult &res) {
         Serial.printf("[follow] amp%d %s -> %s %s (%lu ms)\n", i + 1, res.command.c_str(),
                       catStatusName(res.status), res.reply.c_str(), (unsigned long)(millis() - t0));
-      }, true);
+      }, true, TxSource::Radio);
     }
     amps.notify(i, CH_RADIO | CH_STATUS);
   }

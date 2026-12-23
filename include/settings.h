@@ -12,6 +12,9 @@ struct AmpConfig {
   int8_t rxPin = -1;
   int8_t txPin = -1;
   uint16_t pollMs = POLL_FAST_MS_DEFAULT;
+  // The bridge repeats a TX1 from the network until TX0. Off: the sending
+  // application must repeat it, the amp's timeout (TO) is its watchdog.
+  bool txKeepAlive = true;
   // radio link this amp follows: 0 = none, 1..XPA_MAX_RIGS
   uint8_t rig = 0;
   bool followBand = true;   // set the amp's band (BN) from the radio's frequency

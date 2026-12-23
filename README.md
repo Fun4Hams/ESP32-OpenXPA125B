@@ -47,7 +47,7 @@ the CAT master. Setup, wiring and the safety notes: [docs/radios.md](docs/radios
 Open `http://openxpa.local/` (or the IP) and log in. Tabs:
 
 * **Amplifiers:** one card per amp that is enabled in the settings, with live meters, fan PWM and speed, faults and controls for each amp (PA, ATU, AUTO/MANUAL,
-  band, tune, CAT TX timeout, LCD backlight, power off), the radio it follows with a band mismatch warning, and a *Hold to transmit* button when network TX is allowed.
+  band, tune, CAT TX timeout, TX keep-alive, LCD backlight, power off), the radio it follows with a band mismatch warning, and a *Hold to transmit* button when network TX is allowed.
   Below the amps, one card per radio link (frequency, band, TX, connection state). The page sends
   `TX1` when the button is pressed (the bridge keeps the amp keyed) and `TX0` when it is released or
   the page loses focus; if the page disconnects, the bridge sends `TX0` itself.
@@ -234,6 +234,9 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
   the amplifier's timeout (`TO`) runs out, until `TX0`. A web page that disconnects while keyed gets
   a `TX0` sent for it.
   Network TX can be switched off completely (`allowNetTx`).
+* **TX watchdog for other applications:** switch *TX keep-alive* off (per amp, `txKeepAlive`) and the bridge no
+  longer repeats `TX1`. The application has to repeat it within the CAT TX timeout, otherwise the amp drops back to
+  receive. See *TX watchdog* in [docs/api.md](docs/api.md).
 
 ## Layout
 

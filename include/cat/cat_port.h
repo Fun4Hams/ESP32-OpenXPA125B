@@ -40,6 +40,10 @@ struct CatResult {
 using CatCallback = std::function<void(const CatResult &)>;
 using ChangeCallback = std::function<void(uint8_t amp, uint32_t changes)>;
 
+// Who sends a TX1. The bridge itself keys for a followed radio (PTT follow);
+// everything else (REST, WebSocket, MQTT, console) is Network.
+enum class TxSource : uint8_t { Network, Radio, Rekey /* internal: repeated TX1 */ };
+
 class CatPort {
  public:
   CatPort(uint8_t index) : index_(index) {}
@@ -56,12 +60,19 @@ class CatPort {
   // Queue a raw command like "OP1" or "MT;" (';' is added if missing).
   // Returns false if it could not be queued; the callback is then still
   // called with QueueFull/Disabled.
-  bool send(const String &cmd, CatCallback cb = nullptr, bool urgent = false);
+  bool send(const String &cmd, CatCallback cb = nullptr, bool urgent = false,
+            TxSource src = TxSource::Network);
 
   // TX hold: after a TX1 from the network the bridge repeats TX1 shortly
   // before the amp's timeout (TO) runs out, until a TX0 is sent (from any
   // interface), the amp goes offline or PS0 switches it off.
-  bool txHold() const { return txHold_; }
+  bool txHold() const { return holdNet_ || holdRadio_; }
+
+  // Off: a TX1 from the network is sent once and not repeated. The sender has
+  // to repeat it, otherwise the amp's own timeout releases it (watchdog for
+  // the sending application). Keying for a followed radio is always held: the
+  // bridge is the sender there.
+  void setTxKeepAlive(bool on);
 
   void onChange(ChangeCallback cb) { changeCb_ = cb; }
 
@@ -110,7 +121,9 @@ class CatPort {
   // not polled again until it comes back online.
   uint8_t unsupported_ = 0;
 
-  bool txHold_ = false;
+  bool txKeepAlive_ = true;
+  bool holdNet_ = false;    // TX1 from the network, repeated by the bridge
+  bool holdRadio_ = false;  // TX1 for the followed radio
   uint32_t lastTx1_ = 0;
 
   AmpState state_;

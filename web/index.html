@@ -303,6 +303,7 @@ function buildCards(){
   <div class="small"><span class="tr"></span> <span class="idv"></span></div>
   <div class="row2" style="justify-content:flex-end">
     <div style="flex:0 0 150px"><label class="small" style="margin:0">CAT TX timeout (s)</label><input type="number" min="1" max="600" class="to"></div>
+    <button class="t ka" style="flex:0 0 150px;align-self:end">TX keep-alive</button>
     <button class="t bl" style="flex:0 0 130px;align-self:end">LCD light</button>
     <button class="t off" style="flex:0 0 110px;align-self:end">Power off</button>
   </div>
@@ -316,6 +317,7 @@ function buildCards(){
     c.querySelector(".tune").onclick=()=>setAmp(n,{tune:true});
     c.querySelector(".bl").onclick=()=>setAmp(n,{backlight:!(amps[n]&&amps[n].backlight)});
     c.querySelector(".to").onchange=e=>setAmp(n,{txTimeout:+e.target.value});
+    c.querySelector(".ka").onclick=()=>setAmp(n,{txKeepAlive:!(amps[n]&&amps[n].txKeepAlive)});
     c.querySelector(".off").onclick=()=>{if(confirm(`Switch amp ${n} off? It cannot be switched on again over the network.`))setAmp(n,{power:false})};
     const tx=c.querySelector(".txbtn");
     tx.onpointerdown=e=>{e.preventDefault();tx.setPointerCapture(e.pointerId);startTx(n)};
@@ -342,11 +344,12 @@ function showEnabled(){
   const none=!on.length&&Object.keys(amps).length>=info.amps;
   $("#noAmps").style.display=none?"":"none";
 }
-// Hold to transmit: TX1 on press (the bridge keeps the amp keyed), TX0 on
-// release. If the page is closed, the bridge sends TX0 itself.
+// Hold to transmit: TX1 on press, TX0 on release. The bridge keeps the amp
+// keyed; with TX keep-alive off the page repeats TX1 itself. If the page is closed, the bridge sends TX0 itself.
 function startTx(n){
   if(txTimers[n])return;
-  txTimers[n]=1;
+  const to=(amps[n]&&amps[n].txTimeout)||10;
+  txTimers[n]=setInterval(()=>{if(amps[n]&&amps[n].txKeepAlive===false)send({amp:n,tx:true},()=>{})},Math.min(to*500,5000));
   send({amp:n,tx:true},r=>{
     if(r.error){toast(r.error,true);stopTx(n);return}
     const x=(r.results||[])[0]||{};
@@ -356,7 +359,7 @@ function startTx(n){
 }
 function stopTx(n){
   if(!txTimers[n])return;
-  delete txTimers[n];
+  clearInterval(txTimers[n]);delete txTimers[n];
   if(ws&&ws.readyState===1)send({amp:n,tx:false},()=>{});
   const b=$("#amp"+n+" .txbtn");if(b)b.classList.remove("on");
 }
@@ -398,6 +401,8 @@ function renderAmp(n){
   const bs=q(".bsel");if(document.activeElement!==bs&&s.bandIndex!==null)bs.value=s.bandIndex;
   const to=q(".to");if(document.activeElement!==to)to.value=s.txTimeout??"";
   [".pa",".atu",".bm",".bsel",".to"].forEach(k=>q(k).disabled=busy);
+  const ka=q(".ka");ka.classList.toggle("on",!!s.txKeepAlive);ka.textContent=s.txKeepAlive?"TX keep-alive on":"TX keep-alive off";
+  ka.title=s.txKeepAlive?"The bridge repeats TX1 until TX0. Switch off to let the sending application do it.":"The sending application must repeat TX1 within the CAT TX timeout, otherwise the amp goes back to receive.";
   q(".off").disabled=!s.online;
   const bl=q(".bl");bl.disabled=!s.online||s.backlight===null;
   bl.classList.toggle("on",!!s.backlight);bl.textContent=s.backlight===null?"LCD light –":s.backlight?"LCD light on":"LCD light off";

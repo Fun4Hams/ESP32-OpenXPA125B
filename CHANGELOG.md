@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3
+* TX watchdog for other applications: new switch per amplifier, *TX keep-alive* (`txKeepAlive`, default on =
+  as before). Switched off, the bridge no longer repeats a `TX1` from the network: the application has to
+  repeat it within the CAT TX timeout (`txTimeout`, 1…600 s), otherwise the amp goes back to receive by itself.
+  PTT follow is not affected, the bridge keeps the amp keyed while the radio transmits.
+* The switch is on the web page next to the timeout, in REST, WebSocket and MQTT (`set/txKeepAlive`), in Home
+  Assistant and on the console (`txkeep <n> on|off`). It is stored on the bridge.
+* `tools/cat_test/run.sh`: host test of the keying against the emulator; `bridge_test.py --tx` checks both modes.
+
 ## 0.2.2
 * Settings page redesigned: a side menu (Network, Login & TX, MQTT, each amplifier and radio, with a short
   status such as the radio's name or "off"), fields in titled groups with hints, switches instead of

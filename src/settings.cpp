@@ -95,6 +95,7 @@ void Settings::toJson(JsonObject o, bool inc) const {
     ao["rxPin"] = amps[i].rxPin;
     ao["txPin"] = amps[i].txPin;
     ao["pollMs"] = amps[i].pollMs;
+    ao["txKeepAlive"] = amps[i].txKeepAlive;
     ao["rig"] = amps[i].rig;
     ao["followBand"] = amps[i].followBand;
     ao["followTx"] = amps[i].followTx;
@@ -179,6 +180,7 @@ void Settings::fromJson(JsonObjectConst o) {
       take(ao, "txPin", c.txPin);
       take(ao, "pollMs", c.pollMs);
       c.pollMs = constrain(c.pollMs, 100, 10000);
+      take(ao, "txKeepAlive", c.txKeepAlive);
       take(ao, "rig", c.rig);
       if (c.rig > XPA_MAX_RIGS) c.rig = 0;
       take(ao, "followBand", c.followBand);

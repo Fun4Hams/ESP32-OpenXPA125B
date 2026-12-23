@@ -10,9 +10,17 @@
 void ampStateToJson(int i, JsonObject o);
 
 // Turn a set request into CAT commands, in a safe order.
-// Accepted keys: pa, atu, bandMode, band, txTimeout, backlight, tune, tx, power.
+// Accepted keys: pa, atu, bandMode, band, txTimeout, backlight, tune, tx, power,
+// and txKeepAlive, a setting of the bridge that goes to 'bridge': pass it to
+// applyBridgeSet() before sending the commands. cmds may then be empty.
 // Returns false and sets err on the first invalid value.
-bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, String &err);
+struct BridgeSet {
+  int8_t txKeepAlive = -1;  // 0/1, -1 = not in the request
+};
+bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet &bridge, String &err);
+
+// Apply and save the bridge's own fields for amp i. Call with AppLock held.
+void applyBridgeSet(int i, const BridgeSet &bridge);
 
 // Same for one field with a text value (MQTT /set/<field>). Returns false if
 // field or value are invalid.

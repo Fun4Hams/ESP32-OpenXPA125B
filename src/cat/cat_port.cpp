@@ -112,7 +112,7 @@ void CatPort::end() {
     if (p.cb) p.cb({CatStatus::Disabled, p.cmd, "", ""});
   }
   pollQ_.clear();
-  txHold_ = false;
+  holdNet_ = holdRadio_ = false;
   paused_ = false;
   bool wasOnline = state_.online;
   state_ = AmpState();
@@ -128,7 +128,7 @@ void CatPort::pause() {
     if (p.cb) p.cb({CatStatus::Disabled, p.cmd, "", ""});
   }
   pollQ_.clear();
-  txHold_ = false;
+  holdNet_ = holdRadio_ = false;
   paused_ = true;
   if (state_.online) setOnline(false);
   rxLine_ = "";
@@ -147,7 +147,17 @@ void CatPort::resume() {
   Serial.printf("[cat%u] resumed\n", index_ + 1);
 }
 
-bool CatPort::send(const String &raw, CatCallback cb, bool urgent) {
+void CatPort::setTxKeepAlive(bool on) {
+  if (on == txKeepAlive_) return;
+  txKeepAlive_ = on;
+  if (!on && holdNet_) {
+    holdNet_ = false;
+    Serial.printf("[cat%u] TX keep-alive off, TX1 is no longer repeated\n", index_ + 1);
+  }
+  notify(CH_SETTINGS | CH_STATUS);
+}
+
+bool CatPort::send(const String &raw, CatCallback cb, bool urgent, TxSource src) {
   String cmd;
   cmd.reserve(raw.length() + 1);
   for (size_t i = 0; i < raw.length(); i++) {
@@ -169,13 +179,19 @@ bool CatPort::send(const String &raw, CatCallback cb, bool urgent) {
   if (queue_.size() >= CAT_QUEUE_LEN) return fail(CatStatus::QueueFull);
 
   if (cmd == "TX1;") {
-    if (!txHold_) Serial.printf("[cat%u] TX1: keyed, holding until TX0\n", index_ + 1);
-    txHold_ = true;
+    bool held = txHold();
+    if (src == TxSource::Radio) holdRadio_ = true;
+    if (src == TxSource::Network && txKeepAlive_) holdNet_ = true;
+    if (!held && txHold())
+      Serial.printf("[cat%u] TX1: keyed, holding until TX0\n", index_ + 1);
+    else if (!txHold() && state_.catTx != 1)
+      Serial.printf("[cat%u] TX1: keyed, the sender must repeat it within %d s\n", index_ + 1,
+                    state_.txTimeout > 0 ? state_.txTimeout : 10);
     lastTx1_ = millis();
     notify(CH_STATUS);
   } else if (cmd == "TX0;" || cmd == "PS0;") {
-    if (txHold_) Serial.printf("[cat%u] %s: TX hold released\n", index_ + 1, cmd.c_str());
-    txHold_ = false;
+    if (txHold()) Serial.printf("[cat%u] %s: TX hold released\n", index_ + 1, cmd.c_str());
+    holdNet_ = holdRadio_ = false;
     notify(CH_STATUS);
   }
 
@@ -208,7 +224,7 @@ bool CatPort::send(const String &raw, CatCallback cb, bool urgent) {
 }
 
 void CatPort::handleTxHold() {
-  if (!txHold_) return;
+  if (!txHold()) return;
   // rekey 2 s before the amp's timeout, at the latest after half of it
   uint32_t to = (state_.txTimeout > 0 ? state_.txTimeout : 10) * 1000UL;
   uint32_t repeat = max<uint32_t>(to / 2, to > 2000 ? to - 2000 : 0);
@@ -216,7 +232,7 @@ void CatPort::handleTxHold() {
     send("TX1;", [this](const CatResult &r) {
       if (r.status != CatStatus::Ok)
         Serial.printf("[cat%u] rekey TX1 -> %s %s\n", index_ + 1, catStatusName(r.status), r.reply.c_str());
-    }, true);
+    }, true, TxSource::Rekey);
   }
 }
 
@@ -332,7 +348,7 @@ void CatPort::setOnline(bool on) {
     state_.clearValues();
     state_.online = false;
     pollQ_.clear();
-    txHold_ = false;
+    holdNet_ = holdRadio_ = false;
     Serial.printf("[cat%u] amplifier offline\n", index_ + 1);
   }
   notify(0xFFFFFFFF);

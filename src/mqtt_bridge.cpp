@@ -178,6 +178,9 @@ static const Entity kEntities[] = {
     {"switch", "backlight", "LCD backlight",
      "\"command_topic\":\"~/set/backlight\",\"icon\":\"mdi:brightness-6\",\"entity_category\":\"config\","
      "\"value_template\":\"{{ 'ON' if value_json.backlight else 'OFF' }}\""},
+    {"switch", "tx_keepalive", "Bridge keeps TX alive",
+     "\"command_topic\":\"~/set/txKeepAlive\",\"icon\":\"mdi:timer-refresh-outline\",\"entity_category\":\"config\","
+     "\"value_template\":\"{{ 'ON' if value_json.txKeepAlive else 'OFF' }}\""},
     {"select", "band", "Band",
      "\"command_topic\":\"~/set/band\",\"value_template\":\"{{ value_json.band }}\","
      "\"options\":[\"160m\",\"80m\",\"60m\",\"40m\",\"30m\",\"20m\",\"17m\",\"15m\",\"12m\",\"10m\",\"6m\"]"},
@@ -287,6 +290,11 @@ static void runCommands(int i, const std::vector<String> &cmds, const char *repl
   }
 }
 
+static void setBridge(int i, const BridgeSet &bridge) {
+  AppLock l;
+  applyBridgeSet(i, bridge);
+}
+
 static void onMessage(char *topicC, byte *payload, unsigned int len) {
   String topic = topicC;
   String msg;
@@ -321,16 +329,31 @@ static void onMessage(char *topicC, byte *payload, unsigned int len) {
   if (sub == "set") {
     JsonDocument doc;
     std::vector<String> cmds;
+    BridgeSet bridge;
     String err;
     if (deserializeJson(doc, msg) || !doc.is<JsonObject>()) {
       publishError(i, "set: JSON object expected");
       return;
     }
-    if (!buildSetCommands(doc.as<JsonObjectConst>(), cmds, err)) {
+    if (!buildSetCommands(doc.as<JsonObjectConst>(), cmds, bridge, err)) {
       publishError(i, err);
       return;
     }
-    runCommands(i, cmds, nullptr);
+    setBridge(i, bridge);
+    if (cmds.empty())
+      publishResult(i, cmds, nullptr);
+    else
+      runCommands(i, cmds, nullptr);
+  } else if (sub == "set/txKeepAlive") {
+    bool on;
+    if (!parseOnOffText(msg, on)) {
+      publishError(i, "txKeepAlive: expected ON/OFF");
+      return;
+    }
+    BridgeSet bridge;
+    bridge.txKeepAlive = on;
+    setBridge(i, bridge);
+    publishResult(i, {}, nullptr);
   } else if (sub.startsWith("set/")) {
     String cmd, err;
     if (!buildFieldCommand(sub.substring(4), msg, cmd, err)) {

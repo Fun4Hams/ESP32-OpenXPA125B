@@ -140,10 +140,15 @@ static void handleAmp(AsyncWebServerRequest *req, int i, const String &sub, Json
   }
   if (sub == "" && (m == HTTP_POST || m == HTTP_PUT || m == HTTP_PATCH)) {
     std::vector<String> cmds;
+    BridgeSet bridge;
     String err;
-    if (!body.is<JsonObject>() || !buildSetCommands(body.as<JsonObjectConst>(), cmds, err)) {
+    if (!body.is<JsonObject>() || !buildSetCommands(body.as<JsonObjectConst>(), cmds, bridge, err)) {
       sendError(req, 400, err.isEmpty() ? "JSON object expected" : err);
       return;
+    }
+    {
+      AppLock l;
+      applyBridgeSet(i, bridge);
     }
     auto w = execute(i, cmds, 1000);
     bool ok;
@@ -157,8 +162,8 @@ static void handleAmp(AsyncWebServerRequest *req, int i, const String &sub, Json
     return;
   }
   if (sub == "tx") {
-    // TX1 keys (the bridge then repeats TX1 before the amp's timeout), TX0
-    // releases.
+    // TX1 keys, TX0 releases. With txKeepAlive the bridge repeats TX1 before
+    // the amp's timeout, without it the client has to.
     if (m == HTTP_GET) {
       AppLock l;
       const AmpState &st = amps[i].state();
@@ -166,6 +171,7 @@ static void handleAmp(AsyncWebServerRequest *req, int i, const String &sub, Json
       doc["txHold"] = amps[i].txHold();
       doc["ptt"] = st.ptt == 1;
       doc["txTimeout"] = st.txTimeout;
+      doc["txKeepAlive"] = settings.amps[i].txKeepAlive;
       sendJson(req, 200, doc);
       return;
     }
@@ -191,6 +197,7 @@ static void handleAmp(AsyncWebServerRequest *req, int i, const String &sub, Json
       doc["catTx"] = amps[i].state().catTx == 1;
       doc["txHold"] = amps[i].txHold();
       doc["txTimeout"] = amps[i].state().txTimeout;
+      doc["txKeepAlive"] = settings.amps[i].txKeepAlive;
     }
     sendJson(req, ok ? 200 : 409, doc);
     return;
@@ -382,7 +389,7 @@ static void collectBody(AsyncWebServerRequest *req, uint8_t *data, size_t len, s
 //   {"type":"rig","rig":1,"state":{...}}  radio link, on connect and on every change
 // Client -> server:
 //   {"id":7,"amp":1,"set":{"pa":true}}
-//   {"id":8,"amp":1,"tx":true}     TX1 (held by the bridge until TX0)
+//   {"id":8,"amp":1,"tx":true}     TX1 (held by the bridge until TX0 if txKeepAlive is on)
 //   {"id":9,"amp":1,"tx":false}    TX0
 //   {"id":10,"amp":1,"cat":"MT;"}
 
@@ -449,6 +456,7 @@ static void wsHandleMessage(AsyncWebSocketClient *client, const String &msg) {
   }
 
   std::vector<String> cmds;
+  BridgeSet bridge;
   String err;
   if (!in["tx"].isNull()) {
     bool on;
@@ -464,7 +472,7 @@ static void wsHandleMessage(AsyncWebSocketClient *client, const String &msg) {
         wsTxOwners[cid] &= ~(1 << i);
     }
   } else if (in["set"].is<JsonObjectConst>()) {
-    buildSetCommands(in["set"].as<JsonObjectConst>(), cmds, err);
+    buildSetCommands(in["set"].as<JsonObjectConst>(), cmds, bridge, err);
   } else if (in["cat"].is<const char *>()) {
     String c = in["cat"].as<const char *>();
     if (rawCommandAllowed(c, err)) cmds.push_back(c);
@@ -473,6 +481,17 @@ static void wsHandleMessage(AsyncWebSocketClient *client, const String &msg) {
   }
   if (!err.isEmpty()) {
     out["error"] = err;
+    wsReply(cid, out);
+    return;
+  }
+
+  if (bridge.txKeepAlive >= 0) {
+    AppLock l;
+    applyBridgeSet(i, bridge);
+  }
+  if (cmds.empty()) {  // only bridge settings: nothing to wait for
+    out["results"].to<JsonArray>();
+    out["ok"] = true;
     wsReply(cid, out);
     return;
   }

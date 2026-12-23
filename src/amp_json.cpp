@@ -62,6 +62,7 @@ void ampStateToJson(int i, JsonObject o) {
   putBool(o, "catTx", s.catTx);
   o["txHold"] = p.txHold();
   putOrNull(o, "txTimeout", s.txTimeout >= 0, s.txTimeout);
+  o["txKeepAlive"] = settings.amps[i].txKeepAlive;
   putBool(o, "backlight", s.backlight);
 
   putOrNull(o, "flags", s.flags >= 0, s.flags);
@@ -206,19 +207,37 @@ bool buildFieldCommand(const String &field, const String &value, String &cmd, St
   return true;
 }
 
-bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, String &err) {
+void applyBridgeSet(int i, const BridgeSet &bridge) {
+  if (bridge.txKeepAlive < 0) return;
+  bool on = bridge.txKeepAlive == 1;
+  if (settings.amps[i].txKeepAlive == on) return;
+  settings.amps[i].txKeepAlive = on;
+  settings.save();
+  amps[i].setTxKeepAlive(on);
+  amps.notify(i, CH_SETTINGS);  // also when the port is not running
+}
+
+bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet &bridge, String &err) {
   // Order matters: band mode before band (BN switches to MANUAL), tune and
   // power off last.
   static const char *const order[] = {"bandMode", "band", "pa", "atu", "txTimeout", "backlight",
                                      "tune",     "tx",   "power"};
   for (JsonPairConst kv : set) {
-    bool known = false;
+    bool known = strcmp(kv.key().c_str(), "txKeepAlive") == 0;
     for (const char *k : order)
       if (strcmp(kv.key().c_str(), k) == 0) known = true;
     if (!known) {
       err = String("unknown field '") + kv.key().c_str() + "'";
       return false;
     }
+  }
+  if (!set["txKeepAlive"].isNull()) {
+    bool on;
+    if (!parseOnOff(set["txKeepAlive"], on)) {
+      err = "txKeepAlive: expected true/false";
+      return false;
+    }
+    bridge.txKeepAlive = on;
   }
   for (const char *k : order) {
     JsonVariantConst v = set[k];
@@ -238,7 +257,7 @@ bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, String &er
     if (!buildFieldCommand(k, value, cmd, err)) return false;
     cmds.push_back(cmd);
   }
-  if (cmds.empty()) {
+  if (cmds.empty() && bridge.txKeepAlive < 0) {
     err = "nothing to set";
     return false;
   }

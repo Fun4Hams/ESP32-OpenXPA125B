@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <WiFi.h>
+#include "amp_json.h"
 #include "amps.h"
 #include "app_lock.h"
 #include "net_manager.h"
@@ -57,6 +58,7 @@ static void help() {
       "  scan | wifi scan       list WiFi access points (takes a few seconds)\n"
       "  port <n> <uart> <rx> <tx>  set UART and pins of amp n (saved, applied at once)\n"
       "  port <n> off|on        disable/enable amp n\n"
+      "  txkeep <n> on|off      the bridge repeats a network TX1 until TX0 (off: the application must)\n"
       "  eth on|off             use Ethernet (boards with LAN only)\n"
       "  login <user> <pass>    set the web/API login\n"
       "  config                 show the stored configuration\n"
@@ -83,6 +85,7 @@ static void handle(String cmd) {
     for (int i = 0; i < amps.count(); i++) {
       printState(i);
       const AmpConfig &c = settings.amps[i];
+      if (!c.txKeepAlive) Serial.println("      TX keep-alive off: the application must repeat TX1");
       if (c.rig)
         Serial.printf("      follows rig%d: band %s, PTT %s%s\n", c.rig, c.followBand ? "on" : "off",
                       c.followTx ? "on" : "off", rigs.bandMismatch(i) ? "  ** BAND MISMATCH **" : "");
@@ -169,6 +172,17 @@ static void handle(String cmd) {
     }
     settings.save();
     webapi::reinitPorts();
+  } else if (verb == "txkeep") {
+    int i = arg.toInt() - 1;
+    BridgeSet b;
+    if (arg.endsWith(" on")) b.txKeepAlive = 1;
+    if (arg.endsWith(" off")) b.txKeepAlive = 0;
+    if (i < 0 || i >= amps.count() || b.txKeepAlive < 0) {
+      Serial.println("usage: txkeep <n> on|off");
+      return;
+    }
+    applyBridgeSet(i, b);
+    Serial.printf("amp%d TX keep-alive %s\n", i + 1, settings.amps[i].txKeepAlive ? "on" : "off");
   } else if (verb == "eth") {
     settings.ethEnabled = arg == "on";
     settings.save();

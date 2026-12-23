@@ -72,7 +72,8 @@ The simulation is simple: output power is 11 × drive (max 125 W) with the PA in
 
 Runs the bridge's CAT driver (`src/cat/cat_port.cpp`, compiled for the computer) against the emulator, no hardware
 needed (g++ or clang and python3, about 35 s): `TX1` held past the timeout, TX keep-alive off (release without a
-repeat, keyed with the application's own repeats), `TX0`, and PTT follow with keep-alive off.
+repeat, keyed with the application's own repeats), `TX0`, and PTT follow with keep-alive off. It also checks that the
+longest reply, `RA` with 62 characters, is accepted.
 
 ## Firmware update sender (`tools/flasher_test/run.sh`)
 

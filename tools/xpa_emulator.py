@@ -284,7 +284,7 @@ class Amp:
             if c == "PT" and p == "":
                 return "PT%d;" % self.keyed()
             if c == "RA" and p == "":
-                return "RA" + ",".join(str(random.randint(0, 4095)) for _ in range(12)) + ";"
+                return "RA" + ",".join("%04d" % random.randint(0, 4095) for _ in range(12)) + ";"
             if c == "RL" and p == "":
                 return "RL%06X;" % (1 << min(self.band, 6))
             return "?;"

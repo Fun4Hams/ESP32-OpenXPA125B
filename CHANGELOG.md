@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased (documentation)
+## 0.3.1
+* Fixed: `RA;` always ended in a timeout. Its reply (12 raw ADC values, 62 characters) was longer than the
+  48 characters the bridge accepted and was thrown away. The limit is now 96, the size of the amp's reply buffer.
+* Emulator: `RA` values with 4 digits like the firmware. `tools/cat_test/` checks the `RA` reply.
 * README: new screenshots of the current web page (amplifiers with radio links and TX keep-alive, tuner panel,
   the Settings page for an amplifier and a radio, CAT console, phone views). No firmware change.
 

@@ -26,7 +26,7 @@
 // CAT line settings (OpenXPA125B: 115200 8N1, see cat-protocol.md)
 #define CAT_BAUD 115200
 #define CAT_REPLY_TIMEOUT_MS 150   // time allowed for one reply
-#define CAT_MAX_LINE 48            // longest reply we accept
+#define CAT_MAX_LINE 96            // longest reply we accept (the amp's reply buffer; RA has 62)
 #define CAT_OFFLINE_AFTER 3        // missed replies in a row before an amp counts as offline
 #define CAT_QUEUE_LEN 24           // pending commands per port
 

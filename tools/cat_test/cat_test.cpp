@@ -52,6 +52,14 @@ int main(int argc, char **argv) {
   port.begin(1, 1, 2, 100);
   run(1000);
   check(port.state().online, "emulator online");
+
+  // RA has the longest reply of all commands
+  CatResult ra{CatStatus::Disabled, "", "", ""};
+  port.send("ra;", [&](const CatResult &r) { ra = r; });
+  run(500);
+  check(ra.status == CatStatus::Ok && ra.reply.length() == 62 && port.state().rawValid,
+        "RA: the 62 character reply is accepted");
+
   port.send("TO3;");  // the amp drops a TX1 after 3 s
   run(300);
   check(port.state().txTimeout == 3, "timeout set to 3 s");

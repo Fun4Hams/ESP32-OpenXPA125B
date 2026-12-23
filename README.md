@@ -6,7 +6,7 @@ makes them available over IP, and lets them follow the band (and optionally the 
 SDRs that drive them: Hamlib rigctld, TCI, FlexRadio, N1MM UDP, and Kenwood/Elecraft, Yaesu, Icom/Xiegu CI-V
 and FT-817 CAT over a serial port or TCP ([docs/radios.md](docs/radios.md)).
 
-**Status: 0.3.0.** New: support for OpenXPA125B 1.0.0 (written for 1.0.0-rc2) with a tuner panel that shows and sets the
+**Status: 0.3.1.** Fixes the timeout on `RA;`. New in 0.3.0: support for OpenXPA125B 1.0.0 (written for 1.0.0-rc2) with a tuner panel that shows and sets the
 matching network of each band ([docs/tuner.md](docs/tuner.md)), tested on an amplifier with 1.0.0-rc2. New in 0.2.0: radio links ([docs/radios.md](docs/radios.md)), tested with a Hermes Lite 2 on
 Thetis over TCI and Kenwood CAT on TCP, a Yaesu FTX-1 as type `yaesu` over TCP and through Hamlib rigctld (band and PTT follow); the other types against the radio simulator (`tools/rig_sim.py`) and its host test only.
 Before that (0.1.9): CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and

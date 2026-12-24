@@ -29,7 +29,7 @@ without the functions they do not have. What changed: [CHANGELOG.md](CHANGELOG.m
 | TX watchdog (*TX keep-alive* off) | real amplifier |
 | Amplifier firmware update over CAT (`UP`, XMODEM-1K) | real amplifier |
 | LCD backlight (`BL`) | real amplifier |
-| Network TX lock while the default password is set | **not on hardware**, only the host test and a browser test with mocked data |
+| Network TX lock while the default password is set | keying with 1.0.0 on a real bridge; the lock itself in the host test and a browser test with mocked data |
 | Tuner panel (`AM`) | real amplifier with 1.0.0-rc2 |
 | Radio links: TCI and Kenwood CAT over TCP, Yaesu CAT over TCP, Hamlib rigctld (band and PTT follow) | Hermes Lite 2 with Thetis, Yaesu FTX-1 |
 | Radio links: FlexRadio, N1MM UDP, Icom/Xiegu CI-V, Yaesu FT-817 | **not on hardware**, only the radio simulator (`tools/rig_sim.py`) and the host test |

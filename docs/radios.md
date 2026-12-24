@@ -123,7 +123,8 @@ Set per amplifier in **Settings → Amplifier n**:
   EEPROM like a key press: this only happens on a band change, not while tuning within a band. A failed `BN` is
   repeated every second, after 3 failures every 10 s.
 * **Key with the radio (PTT follow)** (default off): `TX1` when the radio transmits, `TX0` when it stops,
-  the link goes offline or the settings change. Needs *Allow keying (TX) over the network*, a type that is
+  the link goes offline or the settings change. Needs *Allow keying (TX) over the network*, a login password
+  other than the default `admin` (until then network TX is locked), a type that is
   polled or keeps a connection (`rigctld`, `tci`, `flex`, `kenwood`, `yaesu`, `civ`, `ft817`), and the amp
   on the radio's band: **the bridge never keys an amp that is on another band than the radio** or whose
   band is unknown.

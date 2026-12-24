@@ -40,6 +40,11 @@ main{padding:16px;max-width:1300px;margin:0 auto}
 .meters .w2{grid-column:span 2}
 .alert{border-radius:6px;padding:6px 10px;margin:8px 0;font-size:14px;display:none}
 .alert.bad{background:#47191b;color:#ffb3b5}.alert.warn{background:#4a3513;color:#ffd699}
+#pwNotice{display:none;background:var(--bad);color:#fff;padding:14px 16px;border-bottom:1px solid var(--line)}
+#pwNotice.on{display:block}
+#pwNotice div{max-width:1268px;margin:0 auto;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center}
+#pwNotice p{margin:0;flex:1 1 300px}#pwNotice strong{display:block;font-size:18px}
+#pwNotice button{flex:none;background:#fff;color:#a3161b;border:0;border-radius:6px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}
 .ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
 .ctl label{font-size:11px;color:var(--dim);text-transform:uppercase;display:block;margin-bottom:3px}
 button.t,select,input{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
@@ -146,6 +151,9 @@ main{padding:10px}
     <button data-tab="system">System</button>
   </nav>
 </header>
+<div id="pwNotice" role="alert"><div><p><strong>Transmitting over the network is locked</strong>
+  This bridge still uses the default password. Until you change it, the TX button, the API, MQTT and PTT follow cannot key an amplifier.</p>
+  <button id="pwGo">Change password</button></div></div>
 <main>
 <section id="amps" class="on"><div class="grid" id="ampGrid"><div class="card">Connecting…</div></div>
   <div class="card" id="noAmps" style="display:none">No amplifier is enabled. Enable one under Settings.</div>
@@ -244,10 +252,17 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 $$("nav button").forEach(b=>b.onclick=()=>{
   $$("nav button").forEach(x=>x.classList.toggle("on",x===b));
   $$("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.tab));
-  if(b.dataset.tab==="settings"&&!$("#savebar").classList.contains("dirty"))loadConfig();
+  if(b.dataset.tab==="settings"&&!$("#savebar").classList.contains("dirty"))cfgLoad=loadConfig();
   if(b.dataset.tab==="system")loadInfo();
   if(b.dataset.tab==="xpafw")loadFlash();
 });
+
+$("#pwGo").onclick=async()=>{
+  $('nav button[data-tab="settings"]').click();
+  await cfgLoad;
+  if(!cfg)return;
+  showPane("access");$("#c_access_adminPass").focus();
+};
 
 // ---- websocket
 async function connect(){
@@ -260,7 +275,7 @@ async function connect(){
   ws.onclose=()=>{$("#conn").classList.remove("ok");Object.keys(txTimers).forEach(stopTx);setTimeout(connect,2000)};
   ws.onmessage=e=>{
     let m;try{m=JSON.parse(e.data)}catch(_){return}
-    if(m.type==="info"){info=m;$("#title").textContent="OpenXPA125B · "+m.hostname;buildCards()}
+    if(m.type==="info"){Object.keys(txTimers).forEach(stopTx);info=m;$("#pwNotice").classList.toggle("on",!!m.defaultPassword);$("#title").textContent="OpenXPA125B · "+m.hostname;buildCards()}
     else if(m.type==="state"){amps[m.amp]=m.state;renderAmp(m.amp)}
     else if(m.type==="flash"){renderFlash(m.flash)}
     else if(m.type==="rig"){rigsSt[m.rig]=m.state;renderRigs()}
@@ -528,7 +543,7 @@ function renderAmp(n){
   q(".tr").textContent=t.state&&t.state!=="none"?`Last tune: ${t.state}${t.metric!==null?` (metric ${t.metric})`:""}${t.word&&t.word!=="000000"?`, ATU ${t.word}`:""}.`+(t.state==="no carrier"?" The radio must send a carrier of 0.5 to 10 W within 2 s.":""):"";
   renderAtu(n);
   q(".idv").textContent=s.fw?`${s.id} ${s.fw}`:"";
-  const tx=q(".txbtn");tx.style.display=info.allowNetTx?"":"none";tx.disabled=!s.online;
+  const tx=q(".txbtn");tx.style.display=info.allowNetTx||info.defaultPassword?"":"none";tx.disabled=!s.online||!info.allowNetTx;tx.textContent=info.defaultPassword?"TX locked: default password":"Hold to transmit";
   const r=s.radio||{},rb=q(".radio"),mm=q(".mm");
   rb.style.display=r.rig?"":"none";
   if(r.rig){
@@ -538,7 +553,7 @@ function renderAmp(n){
   }
   const notKeyed=r.rig&&r.online&&r.tx&&!s.ptt;
   mm.style.display=r.bandMismatch||notKeyed?"block":"none";
-  mm.textContent=notKeyed&&!r.bandMismatch?(r.followTx?"The radio transmits, but the amp is not keyed (check that the amp is on the radio's band).":"The radio transmits, but the amp is not keyed: PTT follow is off (Settings → Amplifier, Key with the radio) and no PTT cable keys it."):r.bandMismatch?`Band mismatch: the radio is on ${r.band}, the amp on ${s.band}.`+(r.followBand?" Changing the band when amp and radio are on receive.":""):"";
+  mm.textContent=notKeyed&&!r.bandMismatch?(r.followTx&&!info.allowNetTx?"The radio transmits, but the amp is not keyed: "+(info.defaultPassword?"network TX is locked until the default password is changed.":"network TX is off (Settings → Login & TX)."):r.followTx?"The radio transmits, but the amp is not keyed (check that the amp is on the radio's band).":"The radio transmits, but the amp is not keyed: PTT follow is off (Settings → Amplifier, Key with the radio) and no PTT cable keys it."):r.bandMismatch?`Band mismatch: the radio is on ${r.band}, the amp on ${s.band}.`+(r.followBand?" Changing the band when amp and radio are on receive.":""):"";
 }
 
 // ---- radio links
@@ -655,8 +670,8 @@ const NETG=[
     ["gateway","Gateway","text",null,null,whenStatic],["dns","DNS server","text",null,null,whenStatic]]],
 ];
 const ACCG=[
-  ["Login",[["adminUser","User"],["adminPass","New password","password",null,"Leave empty to keep the current password."]]],
-  ["Keying",[["allowNetTx","Allow keying (TX) over the network","bool",null,"Needed for the TX button, the API, MQTT and PTT follow from a radio."]]],
+  ["Login",[["adminUser","User"],["adminPass","New password","password",null,"Leave empty to keep the current password. Network TX stays locked while it is the default password."]]],
+  ["Keying",[["allowNetTx","Allow keying (TX) over the network","bool",null,"Needed for the TX button, the API, MQTT and PTT follow from a radio. Has no effect until the default password is changed."]]],
 ];
 const MQTTG=[
   ["Broker",[["enabled","Connect to an MQTT broker","bool"],
@@ -704,7 +719,7 @@ const RIGG=[
 for(const g of RIGG)for(const f of g[1]){const k=f[0];f[5]=get=>rigFieldOn(k,get("type"),get("transport"))}
 if(!RIGG[0][1][0][4])RIGG[0][1][0][4]="Set the radio up in its own software first: see docs/radios.md for each type.";
 
-let cfg=null,cfgSnap="",cfgPane="network";
+let cfgLoad=null,cfg=null,cfgSnap="",cfgPane="network";
 function panes(){
   const p=[["network","Network",NETG,"c_network_","Bridge"],["access","Login & TX",ACCG,"c_access_","Bridge"],["mqtt","MQTT",MQTTG,"c_mqtt_","Bridge"]];
   cfg.amps.forEach((a,i)=>p.push(["amp"+i,"Amplifier "+(i+1),AMPG,`c_amp${i}_`,"Amplifiers"]));

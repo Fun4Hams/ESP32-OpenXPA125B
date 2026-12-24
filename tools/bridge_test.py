@@ -258,7 +258,8 @@ def main():
 
     if a.tx:
         if not info.get("allowNetTx"):
-            report(False, "TX test", "network TX is disabled in the settings")
+            report(False, "TX test", "network TX is locked: change the default password first"
+                   if info.get("defaultPassword") else "network TX is disabled in the settings")
         elif 1 not in online:
             report(False, "TX test", "amp 1 offline")
         else:

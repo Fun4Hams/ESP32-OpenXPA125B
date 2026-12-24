@@ -82,6 +82,7 @@ static void handle(String cmd) {
     Serial.printf("OpenXPA125B bridge %s on %s, up %lus, heap %u\n", FW_VERSION, XPA_BOARD_NAME,
                   (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap());
     Serial.println("net: " + net.statusText());
+    if (!settings.netTxAllowed()) Serial.printf("** %s **\n", settings.netTxError());
     for (int i = 0; i < amps.count(); i++) {
       printState(i);
       const AmpConfig &c = settings.amps[i];
@@ -197,6 +198,10 @@ static void handle(String cmd) {
     settings.adminPass = arg.substring(s2 + 1);
     settings.save();
     Serial.println("login saved");
+    if (settings.defaultPassword()) {
+      Serial.printf("** %s **\n", settings.netTxError());
+      webapi::reinitPorts();  // drops a TX hold that may still be active
+    }
   } else if (verb == "config") {
     JsonDocument doc;
     settings.toJson(doc.to<JsonObject>(), false);

@@ -66,6 +66,15 @@ struct Settings {
   AmpConfig amps[XPA_MAX_AMPS];
   RigConfig rigs[XPA_MAX_RIGS];
 
+  // Network TX (web page, API, MQTT, PTT follow) stays locked while the login
+  // still has the default password, whatever allowNetTx says.
+  bool defaultPassword() const { return adminPass.isEmpty() || adminPass == DEFAULT_ADMIN_PASS; }
+  bool netTxAllowed() const { return allowNetTx && !defaultPassword(); }
+  const char *netTxError() const {
+    return defaultPassword() ? "network TX is locked: change the default password first"
+                             : "network TX is disabled in the settings";
+  }
+
   void setDefaults();
   bool load();
   bool save() const;

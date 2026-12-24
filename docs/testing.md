@@ -18,7 +18,8 @@ raw `TX1;` and invalid set requests are refused, loads the web page and listens 
 * `--tx` keys amp 1 with `TX1` for the amp's `TO` + 3 s (so the bridge has to rekey), releases it with
   `TX0` and prints a timeline of the bridge state and the amp's own `TX;` / `PT;` replies. Then it switches the TX
   keep-alive off, checks that a single `TX1` ends by the amp's timeout, and restores the setting. Use the IP
-  address as `--host` if `.local` names resolve slowly on your computer. **Only with the emulator, or with the radio off / into a dummy load.**
+  address as `--host` if `.local` names resolve slowly on your computer. Needs a password other than the default, because network TX is locked until it is changed.
+  **Only with the emulator, or with the radio off / into a dummy load.**
 
 The script exits with 1 if anything failed.
 
@@ -93,7 +94,7 @@ before anything is erased. ArduinoJson is taken from `.pio/libdeps` after the fi
 
 Runs the bridge's CAT driver and JSON layer (`src/cat/cat_port.cpp`, `src/amp_json.cpp`), compiled for the computer,
 against the emulator. It checks the tuner setting (`AM`: set, erase, band change, refusals), the tune results including
-"no carrier", the "control stalled" fault, and that older firmware without `AM` still works. Same requirements as above.
+"no carrier", the "control stalled" fault, that network TX is refused while the password is the default, and that older firmware without `AM` still works. Same requirements as above.
 
 ```sh
 tools/tuner_test/run.sh
@@ -133,8 +134,9 @@ watch the amp follow. With a USB serial adapter (3.3 V) on the radio UART, `--se
    check that the amp drops back to RX as soon as the button is released, and also when the web
    page is closed while keyed (the bridge sends `TX0`).
 5. MQTT / Home Assistant: enable in Settings, check the device appears and the switches work.
-6. Fan and backlight (OpenXPA125B 0.2.8 or later): the fan values follow the heatsink temperature, the
-   *LCD light* button switches the amp's backlight.
+6. Fan and backlight (OpenXPA125B 0.2.8 or later): the fan PWM follows the heatsink temperature, the
+   *LCD light* button switches the amp's backlight. The fan speed stays 0 on a stock amp, which has only a pin
+   header for a 4-pin fan.
 7. Radio link: follow a radio (or `rig_sim.py`) with band follow on, change bands on the radio, and check
    that the amp follows only while nothing is keyed and that the web page warns while the bands differ.
    Try PTT follow only into a dummy load, at low power.

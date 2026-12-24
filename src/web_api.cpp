@@ -68,7 +68,8 @@ static void infoToJson(JsonObject o) {
   o["ip"] = net.ip().toString();
   o["network"] = net.statusText();
   o["mqtt"] = mqtt::statusText();
-  o["allowNetTx"] = settings.allowNetTx;
+  o["allowNetTx"] = settings.netTxAllowed();  // in effect, not only the setting
+  o["defaultPassword"] = settings.defaultPassword();
 }
 
 // Run CAT commands from the web server task and wait for the replies.
@@ -182,8 +183,8 @@ static void handleAmp(AsyncWebServerRequest *req, int i, const String &sub, Json
       sendError(req, 400, "expected {\"on\": true|false}");
       return;
     }
-    if (on && !settings.allowNetTx) {
-      sendError(req, 403, "network TX is disabled in the settings");
+    if (on && !settings.netTxAllowed()) {
+      sendError(req, 403, settings.netTxError());
       return;
     }
     std::vector<String> cmds{on ? "TX1;" : "TX0;"};
@@ -757,6 +758,23 @@ void loop() {
     Serial.println("[web] reboot requested");
     delay(100);
     ESP.restart();
+  }
+
+  // password or network TX setting changed: update the notice and TX buttons on open pages
+  static int lastAccess = -1;
+  int access;
+  {
+    AppLock l;  // the web server task may be replacing the password
+    access = (settings.defaultPassword() ? 1 : 0) | (settings.netTxAllowed() ? 2 : 0);
+  }
+  if (access != lastAccess && ws.availableForWriteAll()) {
+    lastAccess = access;
+    JsonDocument doc;
+    doc["type"] = "info";
+    infoToJson(doc.as<JsonObject>());
+    String out;
+    serializeJson(doc, out);
+    ws.textAll(out);
   }
 
   if (ws.count() == 0) {

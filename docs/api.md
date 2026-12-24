@@ -2,6 +2,7 @@
 
 All HTTP and WebSocket access needs the login (HTTP basic auth, default `admin` / `admin`,
 change it with `login <user> <pass>` on the serial console or via `/api/config`).
+**Network TX is locked until the default password is changed**, see [Network TX](#network-tx-keying).
 Amplifiers are numbered from 1. Values are in physical units; `null` means not known yet
 (amp offline or not polled yet).
 
@@ -71,6 +72,11 @@ The amp may refuse with `E3` (busy: during TX or a tune), `E1` (out of range) or
 
 ## Network TX (keying)
 
+**Locked while the password is still the default `admin`:** every `TX1` over REST, WebSocket or MQTT is then refused
+with `network TX is locked: change the default password first` (REST: 403, as set field 400), and PTT follow does not
+key. `TX0` always works. `/api/info` shows it as `defaultPassword`; `allowNetTx` there is true only when network TX is
+possible, that is when the setting is on and the password is changed.
+
 **`TX1` keys, `TX0` releases.** After a `TX1` from the network (TX API, `tx` set field, raw `TX1;`,
 MQTT) the bridge keeps the amp keyed: it repeats `TX1` 2 s before the amp's own timeout (`TO`,
 `txTimeout`, default 10 s) runs out, until a `TX0` is sent from any interface, `PS0` switches the
@@ -91,9 +97,9 @@ the bridge's repeat off with `txKeepAlive: false` (per amp, stored on the bridge
 * The web page's *Hold to transmit* button repeats `TX1` itself while it is pressed.
 
 ```sh
-curl -u admin:admin -d '{"txTimeout":5,"txKeepAlive":false}' http://openxpa.local/api/amps/1
+curl -u admin:<password> -d '{"txTimeout":5,"txKeepAlive":false}' http://openxpa.local/api/amps/1
 # while transmitting, every 1-2 s:
-curl -u admin:admin -d '{"on":true}' http://openxpa.local/api/amps/1/tx
+curl -u admin:<password> -d '{"on":true}' http://openxpa.local/api/amps/1/tx
 ```
 
 MQTT: publish `ON` to `base/ampN/tx` repeatedly, `OFF` to release.
@@ -102,7 +108,7 @@ MQTT: publish `ON` to `base/ampN/tx` repeatedly, `OFF` to release.
 
 A WebSocket client (the web page) that disconnects while it holds an amp keyed gets a `TX0`
 sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `TX1` there must send
-`TX0`, or use the TX watchdog above. `TX1` from the network is refused when `access.allowNetTx` is off; `TX0` always works.
+`TX0`, or use the TX watchdog above. `TX1` from the network is refused when `access.allowNetTx` is off or the password is still the default; `TX0` always works.
 
 ## REST
 

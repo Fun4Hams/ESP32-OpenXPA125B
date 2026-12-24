@@ -449,7 +449,7 @@ void Rigs::followAmp(int i, uint32_t now) {
   }
 
   // PTT follow: only on the radio's band, never with an unknown band
-  bool want = usable && c.followTx && settings.allowNetTx && rig::dialectCanKey(links_[r]->dialect()) &&
+  bool want = usable && c.followTx && settings.netTxAllowed() && rig::dialectCanKey(links_[r]->dialect()) &&
               s.tx == 1 && s.band >= 0 && a.band == s.band;
   if (want != keyed_[i]) {
     keyed_[i] = want;
@@ -460,7 +460,7 @@ void Rigs::followAmp(int i, uint32_t now) {
     else if (!s.online) why = "radio offline";
     else if (!a.online) why = "amp offline";
     else if (!c.followTx) why = "PTT follow off";
-    else if (!settings.allowNetTx) why = "network TX not allowed";
+    else if (!settings.netTxAllowed()) why = settings.netTxError();
     else if (s.tx != 1) why = "radio RX";
     else if (s.band < 0) why = "radio out of band";
     else why = String("band mismatch: amp ") + bandName(a.band) + ", radio " + bandName(s.band);

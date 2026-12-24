@@ -6,18 +6,38 @@ makes them available over IP, and lets them follow the band (and optionally the 
 SDRs that drive them: Hamlib rigctld, TCI, FlexRadio, N1MM UDP, and Kenwood/Elecraft, Yaesu, Icom/Xiegu CI-V
 and FT-817 CAT over a serial port or TCP ([docs/radios.md](docs/radios.md)).
 
-**Status: 0.3.1.** Fixes the timeout on `RA;`. New in 0.3.0: support for OpenXPA125B 1.0.0 (written for 1.0.0-rc2) with a tuner panel that shows and sets the
-matching network of each band ([docs/tuner.md](docs/tuner.md)), tested on an amplifier with 1.0.0-rc2. New in 0.2.0: radio links ([docs/radios.md](docs/radios.md)), tested with a Hermes Lite 2 on
-Thetis over TCI and Kenwood CAT on TCP, a Yaesu FTX-1 as type `yaesu` over TCP and through Hamlib rigctld (band and PTT follow); the other types against the radio simulator (`tools/rig_sim.py`) and its host test only.
-Before that (0.1.9): CAT driver for 2 amps (3 on ESP32-S3), web frontend, REST and
-WebSocket API, MQTT with optional Home Assistant discovery ([docs/api.md](docs/api.md)), firmware
-update over the network for the bridge and for the amplifiers (XMODEM-1K to the XPA125B bootloader),
-and a Python emulator and test script ([docs/testing.md](docs/testing.md)).
-Not yet tested with a real amplifier: fan readout and LCD backlight (`FP`, `FR`, `BL`, need OpenXPA125B 0.2.8)
-and the XMODEM update with `UP` (tested against the emulator's bootloader only).
-Tested with two amplifiers on an ESP32 DevKit: CAT on both ports, web page, REST, WebSocket, MQTT
-set/get and network TX (TX1 held past the amp's timeout, TX0 releases) into a dummy load. Not yet
-tested on hardware: the Olimex ESP32-POE and ESP32-S3 targets (they build) and Home Assistant discovery.
+> [!CAUTION]
+> ## Change the default password first: until then the bridge does not transmit
+>
+> A new bridge has the login `admin` / `admin`. **As long as the password is still `admin`, transmitting over the
+> network is locked:** the *Hold to transmit* button, the REST and WebSocket API, MQTT and PTT follow from a radio
+> cannot key an amplifier. Everything else works, and so does the PTT cable at the amplifier.
+>
+> **To unlock it,** open the web page → **Settings → Login & TX**, enter a new password and save, or type
+> `login <user> <password>` on the serial console.
+>
+> **Updating from 0.3.1 or older:** a bridge that still uses the default password stops keying after the update,
+> **including PTT follow**, until you change the password. A bridge with its own password works as before.
+
+**Status: 1.0.0.** Written for OpenXPA125B 1.0.0-rc2, the newest amplifier firmware so far; older versions work too,
+without the functions they do not have. What changed: [CHANGELOG.md](CHANGELOG.md).
+
+| Function | Tested with |
+|---|---|
+| CAT on two amplifiers, web page, REST, WebSocket, MQTT set/get | real amplifiers, ESP32 DevKit |
+| Network TX: `TX1` held past the amp's timeout, `TX0` releases | real amplifier, dummy load |
+| TX watchdog (*TX keep-alive* off) | real amplifier |
+| Amplifier firmware update over CAT (`UP`, XMODEM-1K) | real amplifier |
+| LCD backlight (`BL`) | real amplifier |
+| Network TX lock while the default password is set | **not on hardware**, only the host test and a browser test with mocked data |
+| Tuner panel (`AM`) | real amplifier with 1.0.0-rc2 |
+| Radio links: TCI and Kenwood CAT over TCP, Yaesu CAT over TCP, Hamlib rigctld (band and PTT follow) | Hermes Lite 2 with Thetis, Yaesu FTX-1 |
+| Radio links: FlexRadio, N1MM UDP, Icom/Xiegu CI-V, Yaesu FT-817 | **not on hardware**, only the radio simulator (`tools/rig_sim.py`) and the host test |
+| Fan speed (`FR`) | **not with a fan.** A stock XPA125B has no built-in fan, only a pin header where a 4-pin fan can be added, so the speed reads 0 |
+| Olimex ESP32-POE, including Ethernet | **not on hardware**, it builds |
+| ESP32-S3 with three amplifiers | **not on hardware**, it builds |
+| Home Assistant discovery | **not tested** |
+
 Use network keying only with a setup you can watch: the bridge keeps the amplifier keyed until it gets `TX0`, the web page that keyed it disconnects, or the amp goes offline.
 
 ## Radios and SDRs
@@ -235,7 +255,8 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 2. Either set WiFi on the console (`wifi <ssid> <pass>`, then `reboot`), plug in Ethernet on the
    ESP32-POE, or join the setup access point `OpenXPA-xxxx` (password `openxpa125b`), which opens
    after 20 s without a network (60 s when WiFi is configured, 2 min after a lost connection).
-3. Change the login: `login <user> <pass>` (default `admin` / `admin`).
+3. **Change the login:** `login <user> <pass>` (default `admin` / `admin`), or on the web page under *Settings → Login & TX*.
+   Network TX stays locked until the password is changed.
 4. `status` shows the network and every amplifier; `amp1 MT;` sends a raw CAT command.
 
 ## How the CAT driver works
@@ -249,7 +270,7 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 * **Network keying:** `TX1` keys, `TX0` releases. While keyed the bridge repeats `TX1` 2 s before
   the amplifier's timeout (`TO`) runs out, until `TX0`. A web page that disconnects while keyed gets
   a `TX0` sent for it.
-  Network TX can be switched off completely (`allowNetTx`).
+  Network TX is locked while the login has the default password, and can be switched off completely (`allowNetTx`).
 * **TX watchdog for other applications:** switch *TX keep-alive* off (per amp, `txKeepAlive`) and the bridge no
   longer repeats `TX1`. The application has to repeat it within the CAT TX timeout, otherwise the amp drops back to
   receive. See *TX watchdog* in [docs/api.md](docs/api.md).

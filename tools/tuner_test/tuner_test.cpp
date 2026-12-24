@@ -108,6 +108,24 @@ int main(int argc, char **argv) {
   eq("atuMatch object", set("{\"atuMatch\":{\"band\":\"20m\",\"type\":1,\"l\":18,\"c\":7}}"), "AM05,1,018,007;");
   eq("atuMatch erase", set("{\"atuMatch\":{\"band\":5,\"erase\":true}}"), "AM05,-;");
   eq("atuMatch before tune", set("{\"tune\":true,\"atuMatch\":\"6m,0,0,255\",\"atu\":true}"), "AT1;AM10,0,000,255;TU1;");
+  // network TX is locked while the password is the default
+  const char *locked = "network TX is locked: change the default password first";
+  auto raw = [](const char *c) { String e; return std::string(rawCommandAllowed(c, e) ? "allowed" : e.c_str()); };
+  check(settings.adminPass == "admin" && settings.allowNetTx, "defaults: password admin, setting on");
+  eq("default password: tx refused", set("{\"tx\":true}"), (std::string("error: ") + locked).c_str());
+  eq("default password: TX0 works", set("{\"tx\":false}"), "TX0;");
+  for (const char *c : {"TX1;", "tx1", "T X1;", "TX\n1;", "TX01;", "TX001"}) eq("default password: raw TX1 refused", raw(c), locked);
+  for (const char *c : {"TX;", "TX0;", "MT;", "TU1;"}) eq("default password: other raw commands", raw(c), "allowed");
+  settings.adminPass = "";
+  eq("empty password: tx refused", set("{\"tx\":true}"), (std::string("error: ") + locked).c_str());
+  settings.adminPass = "secret";
+  eq("own password: tx allowed", set("{\"tx\":true}"), "TX1;");
+  eq("own password: raw TX1 allowed", raw("TX1;"), "allowed");
+  settings.allowNetTx = false;
+  eq("setting off: tx refused", set("{\"tx\":true}"), "error: network TX is disabled in the settings");
+  eq("setting off: raw TX01 refused", raw("TX01;"), "network TX is disabled in the settings");
+  settings.allowNetTx = true;
+
   eq("atuMatch next to txKeepAlive", set("{\"txKeepAlive\":false,\"atuMatch\":\"20m,1,18,7\"}"), "AM05,1,018,007;");
   eq("atuMatch text erase", field("160m, -"), "AM00,-;");
   for (const char *bad : {"{\"atuMatch\":{\"type\":1,\"l\":18,\"c\":7}}", "{\"atuMatch\":{\"band\":\"20m\",\"type\":2,\"l\":1,\"c\":1}}",

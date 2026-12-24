@@ -279,7 +279,7 @@ bool buildFieldCommand(const String &field, const String &value, String &cmd, St
     cmd = "TU1;";
   } else if (field == "tx") {
     if (!parseOnOffText(value, b)) { err = "tx: expected ON/OFF"; return false; }
-    if (b && !settings.allowNetTx) { err = "network TX is disabled in the settings"; return false; }
+    if (b && !settings.netTxAllowed()) { err = settings.netTxError(); return false; }
     cmd = b ? "TX1;" : "TX0;";
   } else if (field == "power") {
     if (!parseOnOffText(value, b) || b) { err = "power: only OFF/0 (the amp cannot be switched on over CAT)"; return false; }
@@ -352,12 +352,16 @@ bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet 
 }
 
 bool rawCommandAllowed(const String &cmd, String &err) {
-  String c = cmd;
-  c.trim();
-  c.toUpperCase();
-  c.replace(" ", "");
-  if (c.startsWith("TX1") && !settings.allowNetTx) {
-    err = "network TX is disabled in the settings";
+  if (settings.netTxAllowed()) return true;
+  // strip what CatPort::send() strips, so "T X1" or a line break cannot hide a TX1
+  String c;
+  for (size_t k = 0; k < cmd.length(); k++) {
+    char ch = cmd[k];
+    if (ch != ' ' && ch != '\r' && ch != '\n' && ch != ';') c += (char)toupper(ch);
+  }
+  // only the query and the release pass: the amp also reads "TX01" as TX1
+  if (c.startsWith("TX") && c != "TX" && c != "TX0") {
+    err = settings.netTxError();
     return false;
   }
   return true;

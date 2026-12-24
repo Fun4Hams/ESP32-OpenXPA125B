@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.0
+* First stable release.
+* **Network TX is locked until the default password is changed.** While the password is still `admin`, the TX button,
+  the REST and WebSocket API, MQTT and PTT follow cannot key an amplifier. **After an update this also applies to a bridge
+  already in use that still has the default password.** Change it under *Settings → Login & TX* or with
+  `login <user> <pass>` on the console. The PTT cable at the amplifier is not affected.
+* The web page shows a red notice on every tab until then, with a button that opens the password setting. The console
+  says it in `status`. `/api/info` has `defaultPassword`, and `allowNetTx` there now says if network TX is possible.
+* Fixed: with network TX off, a raw CAT command written as `TX01;` or with a line break inside could still key the amp.
+* Open web pages show a changed network TX setting at once, without a reload.
+* Now tested on a real amplifier: the TX watchdog (*TX keep-alive* off), the amplifier firmware update over CAT and
+  the LCD backlight.
+* Fan speed: a stock XPA125B has no built-in fan, only a pin header for a 4-pin fan, so it reads 0.
+* Not yet tested on hardware: Olimex ESP32-POE, ESP32-S3 with three amplifiers, Home Assistant discovery, and the
+  FlexRadio, N1MM, CI-V and FT-817 radio links.
+* README: the test status is now a table.
+
 ## 0.3.1
 * Fixed: `RA;` always ended in a timeout. Its reply (12 raw ADC values, 62 characters) was longer than the
   48 characters the bridge accepted and was thrown away. The limit is now 96, the size of the amp's reply buffer.

@@ -98,6 +98,17 @@ void ampStateToJson(int i, JsonObject o) {
   } else {
     o["atuMatch"] = nullptr;
   }
+  // live tuner setting; null = not known (yet, or firmware without AP)
+  if (s.liveActive >= 0 && s.liveBand == s.band) {
+    JsonObject a = o["atuLive"].to<JsonObject>();
+    a["band"] = bandName(s.liveBand);
+    a["active"] = s.liveActive == 1;
+    putOrNull(a, "type", s.liveActive == 1, s.liveType);
+    putOrNull(a, "l", s.liveActive == 1, s.liveL);
+    putOrNull(a, "c", s.liveActive == 1, s.liveC);
+  } else {
+    o["atuLive"] = nullptr;
+  }
 
   JsonObject m = o["meters"].to<JsonObject>();
   const AmpMeters &am = s.meters;
@@ -195,8 +206,9 @@ static bool parseNumber(const String &s, int max, int &out) {
   return out <= max;
 }
 
-// "<band>,<type>,<l>,<c>" stores a match, "<band>,-" erases it
-static bool buildAtuMatch(const String &value, String &cmd, String &err) {
+// atuMatch (AM): "<band>,<type>,<l>,<c>" stores a match, "<band>,-" erases it.
+// atuLive (AP): the same without storing, "<band>,-" goes back to the stored match.
+static bool buildAtuSetting(const String &field, const String &value, String &cmd, String &err) {
   String f[4];
   int n = 0, start = 0;
   while (true) {
@@ -210,45 +222,47 @@ static bool buildAtuMatch(const String &value, String &cmd, String &err) {
     start = comma + 1;
   }
   char c[24];
+  const char *cat = field == "atuLive" ? "AP" : "AM";
   int band = parseBand(f[0]), type, l, cap;
-  if (band < 0) { err = "atuMatch: band: expected 0..10 or 160m..6m"; return false; }
+  if (band < 0) { err = field + ": band: expected 0..10 or 160m..6m"; return false; }
   if (n == 2 && f[1] == "-") {
-    snprintf(c, sizeof(c), "AM%02d,-;", band);
+    snprintf(c, sizeof(c), "%s%02d,-;", cat, band);
   } else {
-    if (n != 4) { err = "atuMatch: expected band, type, l and c"; return false; }
-    if (!parseNumber(f[1], 1, type)) { err = "atuMatch: type: 0 or 1"; return false; }
+    if (n != 4) { err = field + ": expected band, type, l and c"; return false; }
+    if (!parseNumber(f[1], 1, type)) { err = field + ": type: 0 or 1"; return false; }
     if (!parseNumber(f[2], 255, l) || !parseNumber(f[3], 255, cap)) {
-      err = "atuMatch: l and c: 0..255";
+      err = field + ": l and c: 0..255";
       return false;
     }
-    snprintf(c, sizeof(c), "AM%02d,%d,%03d,%03d;", band, type, l, cap);
+    snprintf(c, sizeof(c), "%s%02d,%d,%03d,%03d;", cat, band, type, l, cap);
   }
   cmd = c;
   return true;
 }
 
-// {"band":"20m","type":1,"l":18,"c":7} or {"band":"20m","erase":true} -> text form
-static bool atuMatchText(JsonObjectConst o, String &out, String &err) {
+// {"band":"20m","type":1,"l":18,"c":7} or {"band":"20m","erase":true} (atuLive: "off") -> text form
+static bool atuSettingText(const String &field, JsonObjectConst o, String &out, String &err) {
+  const char *none = field == "atuLive" ? "off" : "erase";
   for (JsonPairConst kv : o) {
     const char *k = kv.key().c_str();
-    if (strcmp(k, "band") && strcmp(k, "type") && strcmp(k, "l") && strcmp(k, "c") && strcmp(k, "erase")) {
-      err = String("atuMatch: unknown field '") + k + "'";
+    if (strcmp(k, "band") && strcmp(k, "type") && strcmp(k, "l") && strcmp(k, "c") && strcmp(k, none)) {
+      err = field + ": unknown field '" + k + "'";
       return false;
     }
   }
   int band = parseBand(o["band"]);
-  if (band < 0) { err = "atuMatch: band: expected 0..10 or 160m..6m"; return false; }
+  if (band < 0) { err = field + ": band: expected 0..10 or 160m..6m"; return false; }
   bool erase = false;
-  if (!o["erase"].isNull() && !parseOnOff(o["erase"], erase)) { err = "atuMatch: erase: expected true/false"; return false; }
+  if (!o[none].isNull() && !parseOnOff(o[none], erase)) { err = field + ": " + none + ": expected true/false"; return false; }
   bool values = !o["type"].isNull() || !o["l"].isNull() || !o["c"].isNull();
   if (erase) {
-    if (values) { err = "atuMatch: erase does not go with type, l or c"; return false; }
+    if (values) { err = field + ": " + none + " does not go with type, l or c"; return false; }
     out = String(band) + ",-";
     return true;
   }
   out = String(band);
   for (const char *k : {"type", "l", "c"}) {
-    if (!o[k].is<int>()) { err = String("atuMatch: ") + k + ": number expected"; return false; }
+    if (!o[k].is<int>()) { err = field + ": " + k + ": number expected"; return false; }
     out += "," + String(o[k].as<int>());
   }
   return true;
@@ -272,8 +286,8 @@ bool buildFieldCommand(const String &field, const String &value, String &cmd, St
     long n = value.toInt();
     if (n < 1 || n > 600) { err = "txTimeout: 1..600"; return false; }
     cmd = "TO" + String(n) + ";";
-  } else if (field == "atuMatch") {
-    if (!buildAtuMatch(value, cmd, err)) return false;
+  } else if (field == "atuMatch" || field == "atuLive") {
+    if (!buildAtuSetting(field, value, cmd, err)) return false;
   } else if (field == "tune") {
     if (!parseOnOffText(value, b) || !b) { err = "tune: only ON/1/true starts a tune"; return false; }
     cmd = "TU1;";
@@ -305,7 +319,7 @@ bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet 
   // Order matters: band mode before band (BN switches to MANUAL), tune and
   // power off last.
   static const char *const order[] = {"bandMode", "band", "pa", "atu", "txTimeout", "backlight",
-                                     "atuMatch", "tune", "tx", "power"};
+                                     "atuMatch", "atuLive", "tune", "tx", "power"};
   for (JsonPairConst kv : set) {
     bool known = strcmp(kv.key().c_str(), "txKeepAlive") == 0;
     for (const char *k : order)
@@ -333,8 +347,8 @@ bool buildSetCommands(JsonObjectConst set, std::vector<String> &cmds, BridgeSet 
       value = v.as<const char *>();
     else if (v.is<long>())
       value = String(v.as<long>());
-    else if (strcmp(k, "atuMatch") == 0 && v.is<JsonObjectConst>()) {
-      if (!atuMatchText(v.as<JsonObjectConst>(), value, err)) return false;
+    else if ((strcmp(k, "atuMatch") == 0 || strcmp(k, "atuLive") == 0) && v.is<JsonObjectConst>()) {
+      if (!atuSettingText(k, v.as<JsonObjectConst>(), value, err)) return false;
     }
     else {
       err = String(k) + ": invalid value";

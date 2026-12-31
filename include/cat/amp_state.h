@@ -11,7 +11,7 @@ enum AmpChange : uint32_t {
   CH_METERS = 1 << 2,    // AL SI SO PI PO TP CU VO
   CH_STATUS = 1 << 3,    // ST, PT, PE, TX (keying)
   CH_SETTINGS = 1 << 4,  // PS, OP, AT, BM, BN, TO, BL
-  CH_TUNE = 1 << 5,      // TU, TR, AM
+  CH_TUNE = 1 << 5,      // TU, TR, AM, AP
   CH_DEBUG = 1 << 6,     // RA, RL
   CH_FAN = 1 << 7,       // FP, FR
   CH_RADIO = 1 << 8,     // the radio this amp follows (frequency, TX, band mismatch)
@@ -66,6 +66,12 @@ struct AmpState {
   int16_t atuType = -1;    // 0 = capacitors on the amp side, 1 = antenna side
   int16_t atuL = -1;       // inductor relays, 0..255
   int16_t atuC = -1;       // capacitor relays, 0..255 (about 10 pF per step)
+
+  // AP (OpenXPA125B 1.1.0): live tuner setting of liveBand, in use instead of
+  // the stored match but never stored. Same rule for the band as above.
+  int8_t liveBand = -1;    // -1 = not read yet, or firmware without AP
+  int8_t liveActive = -1;  // 0 = the stored match is in use, 1 = live setting
+  int16_t liveType = -1, liveL = -1, liveC = -1;
 
   AmpMeters meters;
   int32_t raw[12];         // RA

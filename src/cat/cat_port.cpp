@@ -263,6 +263,7 @@ void CatPort::schedulePolls() {
     if (state_.tuneState == 2) add("TU;");
     // band changed: read its ATU match now, not only at the next slow poll
     if (state_.atuBand >= 0 && state_.atuBand != state_.band && !(unsupported_ & 8)) add("AM;");
+    if (state_.liveBand >= 0 && state_.liveBand != state_.band && !(unsupported_ & 16)) add("AP;");
   }
   if (now - lastFan_ >= POLL_FAN_MS) {
     lastFan_ = now;
@@ -282,6 +283,7 @@ void CatPort::schedulePolls() {
     add("TU;");
     add("TR;");
     if (!(unsupported_ & 8)) add("AM;");
+    if (!(unsupported_ & 16)) add("AP;");
   }
 }
 
@@ -326,18 +328,19 @@ void CatPort::finish(CatStatus st, const String &reply) {
     if (!state_.online) setOnline(true);
   }
 
-  // Older OpenXPA125B firmware does not know FP, FR, BL and AM: stop polling them
+  // Older OpenXPA125B firmware does not know FP, FR, BL, AM and AP: stop polling them
   if (st == CatStatus::Error && p.poll && reply == "?;") {
     if (p.cmd == "FP;") unsupported_ |= 1;
     else if (p.cmd == "FR;") unsupported_ |= 2;
     else if (p.cmd == "BL;") unsupported_ |= 4;
     else if (p.cmd == "AM;") unsupported_ |= 8;
+    else if (p.cmd == "AP;") unsupported_ |= 16;
   }
 
   CatResult r{st, p.cmd, reply, ""};
   if (st == CatStatus::Ok) {
     r.value = reply.substring(2, reply.length() - 1);
-    parseReply(reply, p.poll);
+    parseReply(p.cmd, reply, p.poll);
   }
   if (p.cb) p.cb(r);
 }
@@ -374,7 +377,7 @@ static int parseList(const String &v, int32_t *out, int max, int base = 10) {
   return n;
 }
 
-void CatPort::parseReply(const String &reply, bool fromPoll) {
+void CatPort::parseReply(const String &cmd, const String &reply, bool fromPoll) {
   String c = reply.substring(0, 2);
   String v = reply.substring(2, reply.length() - 1);
   int32_t n = v.toInt();
@@ -427,9 +430,10 @@ void CatPort::parseReply(const String &reply, bool fromPoll) {
       set32(state_.tuneWord, strtol(v.substring(b + 1).c_str(), nullptr, 16), CH_TUNE);
     }
   }
-  else if (c == "AM") {
-    // AM<bb>,<t>,<l>,<c> or AM<bb>,- (no match stored). A poll reads the band
-    // in use; replies for other bands (raw commands) are not kept.
+  else if (c == "AM" || c == "AP") {
+    // <bb>,<t>,<l>,<c> or <bb>,- (AM: no match stored, AP: no live setting). A
+    // poll reads the band in use; replies for other bands (raw commands) are not kept.
+    const bool live = c == "AP";
     int32_t f[4];
     int comma = v.indexOf(',');
     int band = comma > 0 ? v.substring(0, comma).toInt() : -1;
@@ -438,11 +442,16 @@ void CatPort::parseReply(const String &reply, bool fromPoll) {
       auto set16 = [&](int16_t &x, int32_t val) {
         if (x != (int16_t)val) { x = (int16_t)val; ch |= CH_TUNE; }
       };
-      set8(state_.atuBand, band, CH_TUNE);
-      set8(state_.atuStored, empty ? 0 : 1, CH_TUNE);
-      set16(state_.atuType, empty ? -1 : f[1]);
-      set16(state_.atuL, empty ? -1 : f[2]);
-      set16(state_.atuC, empty ? -1 : f[3]);
+      set8(live ? state_.liveBand : state_.atuBand, band, CH_TUNE);
+      set8(live ? state_.liveActive : state_.atuStored, empty ? 0 : 1, CH_TUNE);
+      set16(live ? state_.liveType : state_.atuType, empty ? -1 : f[1]);
+      set16(live ? state_.liveL : state_.atuL, empty ? -1 : f[2]);
+      set16(live ? state_.liveC : state_.atuC, empty ? -1 : f[3]);
+      // storing or erasing a match ends the live setting of that band
+      if (!live && cmd.indexOf(',') > 0 && state_.liveBand == band && state_.liveActive == 1) {
+        set8(state_.liveActive, 0, CH_TUNE);
+        state_.liveType = state_.liveL = state_.liveC = -1;
+      }
     }
   }
   else if (c == "AL") set32(state_.meters.alc, n, CH_METERS);
@@ -477,7 +486,7 @@ void CatPort::parseReply(const String &reply, bool fromPoll) {
   }
   else if (c == "RL") set32(state_.relayWord, strtol(v.c_str(), nullptr, 16), CH_DEBUG);
 
-  // tune finished: read its result (TR) and the stored match (AM) right away
+  // tune finished: read its result (TR), the stored match (AM) and AP right away
   if (oldTune == 2 && state_.tuneState != 2) lastSlow_ = millis() - POLL_SLOW_MS;
 
   if (ch) notify(ch);

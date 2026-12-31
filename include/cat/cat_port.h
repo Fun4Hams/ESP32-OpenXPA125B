@@ -96,7 +96,7 @@ class CatPort {
   void handleTxHold();
   void handleLine(const String &line);
   void finish(CatStatus st, const String &reply);
-  void parseReply(const String &reply, bool fromPoll);
+  void parseReply(const String &cmd, const String &reply, bool fromPoll);
   void schedulePolls();
   void notify(uint32_t changes);
   void flushChanges();

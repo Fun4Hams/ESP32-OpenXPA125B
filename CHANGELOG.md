@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+* **Live tuner switching:** with *Live* on in the tuner panel, every change of L, C or the capacitor side switches the
+  relays at once, without storing, and the panel shows *SWR out*. *Store and use* saves the setting; *Discard* or a band
+  change goes back to the stored one. Needs OpenXPA125B 1.1.0 (CAT command `AP`). With older firmware the panel works
+  as before.
+* `atuLive` in the amp state and as set field (REST, WebSocket, MQTT `set/atuLive`).
+* Emulator: `AP`, and `ap old` for older firmware. `tools/tuner_test/` checks it.
+* Tested against the emulator only, not on a real amplifier yet.
+
 ## 1.0.0
 * First stable release.
 * **Network TX is locked until the default password is changed.** While the password is still `admin`, the TX button,

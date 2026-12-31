@@ -11,7 +11,7 @@ void ampStateToJson(int i, JsonObject o);
 
 // Turn a set request into CAT commands, in a safe order.
 // Accepted keys: pa, atu, bandMode, band, txTimeout, backlight, tune, tx, power,
-// atuMatch (object, see docs/api.md),
+// atuMatch and atuLive (objects, see docs/api.md),
 // and txKeepAlive, a setting of the bridge that goes to 'bridge': pass it to
 // applyBridgeSet() before sending the commands. cmds may then be empty.
 // Returns false and sets err on the first invalid value.

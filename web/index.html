@@ -57,7 +57,7 @@ button.t:disabled,select:disabled,input:disabled{opacity:.45;cursor:default}
 .atum svg{display:block;width:100%;max-width:460px;margin:8px auto 4px;background:var(--bg);border-radius:6px}
 .atum svg .w{stroke:var(--dim);stroke-width:2;fill:none}.atum svg .p{stroke:var(--acc);stroke-width:2.5;fill:none}
 .atum svg text{fill:var(--text);font-size:12px;text-anchor:middle}.atum svg .d{fill:var(--dim);font-size:11px}.atum svg .b{fill:var(--card);stroke:var(--dim);stroke-width:1.5}
-.atum .res{background:var(--bg);border-radius:6px;padding:8px 10px;margin-top:8px}.atum .res b{font-variant-numeric:tabular-nums}
+.atum .res{background:var(--bg);border-radius:6px;padding:8px 10px;margin-top:8px}.atum .res b{font-variant-numeric:tabular-nums}.atum .amlw{margin:8px 0}
 .seg{display:flex;gap:6px}
 .adj{display:grid;grid-template-columns:18px 34px 1fr 34px 62px;gap:6px;align-items:center;margin-top:10px}
 .adj input[type=range]{padding:0;border:0;background:none;accent-color:var(--acc)}
@@ -354,13 +354,15 @@ function buildCards(){
   <div class="small"><span class="tr"></span> <span class="idv"></span></div>
   <details class="atum" style="display:none"><summary>Tuner <span class="ams"></span></summary>
     <div class="amd"></div>
+    <div class="amlw"><label class="sw"><input type="checkbox" class="amlive"><span class="knob"></span><span>Live: switch the relays with every change, without storing</span></label></div>
+    <div class="res amls" aria-live="polite" style="display:none"></div>
     <label class="small">Capacitors at the</label>
     <div class="seg"><button class="t amt0">PA output</button><button class="t amt1">Antenna output</button></div>
     ${["l","c"].map(k=>`<div class="adj"><b>${k.toUpperCase()}</b><button class="t am${k}m" aria-label="${k.toUpperCase()} down">−</button><input type="range" min="0" max="255" class="am${k}r" aria-label="${k.toUpperCase()}"><button class="t am${k}p" aria-label="${k.toUpperCase()} up">+</button><input type="number" min="0" max="255" class="am${k}" aria-label="${k.toUpperCase()} value"></div>
     <div class="chips am${k}b">${ATU[k].map((v,i)=>`<button class="t" data-bit="${i}">${k==="l"?fmtL(v):fmtC(v)}</button>`).join("")}</div>`).join("")}
     <div class="res amz" aria-live="polite"></div>
     <div class="row2"><button class="t amset">Store and use</button><button class="t amrev">Discard</button><button class="t amdel">Erase</button></div>
-    <div class="small">Nothing changes in the amplifier until you press <b>Store and use</b>. To find a match: PA off, ATU on, a carrier of
+    <div class="small"><span class="amh"></span> To find a match: PA off, ATU on, a carrier of
       1 to 5 W, and watch SWR out. The coil values are estimates, so take L and the impedance as a guide.</div>
   </details>
   <div class="row2" style="justify-content:flex-end">
@@ -382,8 +384,17 @@ function buildCards(){
     c.querySelector(".ka").onclick=()=>setAmp(n,{txKeepAlive:!(amps[n]&&amps[n].txKeepAlive)});
     c.querySelector(".off").onclick=()=>{if(confirm(`Switch amp ${n} off? It cannot be switched on again over the network.`))setAmp(n,{power:false})};
     // Tuner by hand: am.draft holds the changed setting until it is stored, discarded or the band changes
-    const am=c.querySelector(".atum"),cur=()=>am.draft||atuStored(amps[n]);
-    const edit=ch=>{if(!amps[n]||!amps[n].atuMatch)return;am.draft={...cur(),...ch};renderAtu(n)};
+    const am=c.querySelector(".atum"),cur=()=>am.draft||atuInUse(amps[n]);
+    const edit=ch=>{if(!amps[n]||!amps[n].atuMatch)return;am.draft={...cur(),...ch};am.want=atuLiveOn();am.err="";renderAtu(n);atuPush(n)};
+    c.querySelector(".amlive").onchange=e=>{
+      localStorage.setItem("atuLive",e.target.checked?"1":"");
+      for(const k in amps){  // the switch counts for all amps on this page
+        const x=$("#amp"+k+" .atum");if(!x)continue;
+        x.err="";
+        if(e.target.checked){x.want=!!x.draft;atuPush(k)}else atuLiveEnd(k,true);
+        renderAtu(k);
+      }
+    };
     [0,1].forEach(t=>c.querySelector(".amt"+t).onclick=()=>edit({type:t}));
     for(const k of ["l","c"]){
       const set=v=>edit({[k]:Math.max(0,Math.min(255,Math.round(+v)||0))});
@@ -393,15 +404,17 @@ function buildCards(){
       c.querySelector(`.am${k}p`).onclick=()=>set(cur()[k]+1);
       c.querySelectorAll(`.am${k}b button`).forEach(b=>b.onclick=()=>set(cur()[k]^(1<<+b.dataset.bit)));
     }
-    c.querySelector(".amrev").onclick=()=>{am.draft=null;renderAtu(n)};
+    c.querySelector(".amrev").onclick=()=>{am.draft=null;am.err="";atuLiveEnd(n);renderAtu(n)};
     c.querySelector(".amset").onclick=()=>{
       const a=amps[n]&&amps[n].atuMatch;
-      if(a)send({amp:n,set:{atuMatch:{band:a.band,...cur()}}},r=>atuMatchDone(n,r));
+      if(a){am.want=false;send({amp:n,set:{atuMatch:{band:a.band,...cur()}}},r=>atuMatchDone(n,r))}
     };
     c.querySelector(".amdel").onclick=()=>{
       const a=amps[n]&&amps[n].atuMatch;
-      if(a&&confirm(`Erase the stored match for ${a.band}? With the ATU on, the amplifier then tries to tune at the next transmission.`))
+      if(a&&confirm(`Erase the stored match for ${a.band}? With the ATU on, the amplifier then tries to tune at the next transmission.`)){
+        am.want=false;
         send({amp:n,set:{atuMatch:{band:a.band,erase:true}}},r=>atuMatchDone(n,r));
+      }
     };
     const tx=c.querySelector(".txbtn");
     tx.onpointerdown=e=>{e.preventDefault();tx.setPointerCapture(e.pointerId);startTx(n)};
@@ -413,11 +426,45 @@ function buildCards(){
 function atuMatchDone(n,r){
   const x=(r.results||[])[0]||{};
   if(r.error||r.ok===false){toast(r.error||`${x.cmd} ${x.error||x.status}`,true);return}
-  $("#amp"+n+" .atum").draft=null;
+  const am=$("#amp"+n+" .atum");am.draft=null;am.err="";
   renderAtu(n);
   toast("Match "+((x.cmd||"").includes("-")?"erased":"stored"));
 }
 const atuStored=s=>{const a=s&&s.atuMatch;return a&&a.stored?{type:a.type,l:a.l,c:a.c}:{type:0,l:0,c:0}};
+// What the relays are set to: the live setting, else the stored match
+const atuInUse=s=>{const v=s&&s.atuLive;return v&&v.active?{type:v.type,l:v.l,c:v.c}:atuStored(s)};
+const atuSame=(a,b)=>["type","l","c"].every(k=>a[k]===b[k]);
+const atuLiveOn=()=>localStorage.getItem("atuLive")==="1";
+const atuLock=s=>!s.online||(s.tune||{}).state==="running"||(!!s.ptt&&!!s.pa);
+// Live switching: the newest draft goes to the amp, one command at a time and at most five a second, so dragging a
+// slider neither floods the CAT port nor hammers the relays. am.want = the draft has not been sent yet.
+function atuPush(n){
+  const s=amps[n],am=$("#amp"+n+" .atum");
+  if(!am||am.busy||!am.want)return;
+  if(!am.draft||!s||!s.atuLive||!atuLiveOn()){am.want=false;return}
+  if(atuLock(s)){am.want=false;am.err="the relays do not switch while the amp tunes or is keyed with the PA on";renderAtu(n);return}
+  if(!ws||ws.readyState!==1){am.want=false;am.err="not connected";renderAtu(n);return}
+  am.want=false;am.busy=true;
+  const band=s.atuLive.band,t0=Date.now();
+  const next=()=>{clearTimeout(am.guard);am.busy=false;atuPush(n)};
+  am.guard=setTimeout(next,4000);  // the answer got lost, for example with the connection
+  send({amp:n,set:{atuLive:{band,...am.draft}}},r=>{
+    const x=(r.results||[])[0]||{};
+    if(am.dataset.band===band){am.err=r.error||(r.ok===false?x.error||x.status||"failed":"");renderAtu(n)}
+    clearTimeout(am.guard);am.guard=setTimeout(next,Math.max(0,200-(Date.now()-t0)));
+  });
+}
+// Back to the stored match. A change that is still under way was queued before, so this one wins.
+function atuLiveEnd(n,keep){
+  const s=amps[n],am=$("#amp"+n+" .atum"),v=s&&s.atuLive;
+  am.want=false;
+  if(!v||!(v.active||am.busy))return;
+  if(keep&&!am.draft)am.draft=atuInUse(s);  // stays on the page as a change that is not stored
+  send({amp:n,set:{atuLive:{band:v.band,off:true}}},r=>{
+    const x=(r.results||[])[0]||{};
+    if(r.error||r.ok===false)toast(r.error||`${x.cmd} ${x.error||x.status}`,true);
+  });
+}
 // Frequency for the tuner calculation: the followed radio's if it is on the amp's band, else the band centre
 function atuFreq(s){
   const r=s.radio||{};
@@ -436,10 +483,13 @@ function renderAtu(n){
   const s=amps[n],am=$("#amp"+n+" .atum"),a=s&&s.atuMatch;if(!am)return;
   am.style.display=a?"":"none";
   if(!a)return;
-  if(am.dataset.band!==a.band){am.dataset.band=a.band;am.draft=null}
-  const q=k=>am.querySelector(k),old=atuStored(s),m=am.draft||old,changed=!!am.draft&&(!a.stored||["type","l","c"].some(k=>m[k]!==old[k]));
+  if(am.dataset.band!==a.band){am.dataset.band=a.band;am.draft=null;am.want=false;am.err=""}
+  const v0=s.atuLive,live=!!v0&&atuLiveOn(),active=!!v0&&v0.active,use=atuInUse(s);
+  // the amp has the setting: from now on show what the amp reports
+  if(live&&am.draft&&active&&!am.want&&!am.busy&&atuSame(am.draft,use))am.draft=null;
+  const q=k=>am.querySelector(k),old=atuStored(s),m=am.draft||use,changed=(!!am.draft||active)&&(!a.stored||!atuSame(m,old));
   const text=x=>x.l||x.c?[x.l?fmtL(atuSum("l",x.l)):"",x.c?fmtC(atuSum("c",x.c))+(x.type?" at the antenna":" at the PA"):""].filter(Boolean).join(" + "):"straight through";
-  q(".ams").textContent=`${a.band}: `+(a.stored?text(old):"no match stored")+(changed?" (changed, not stored)":"")+(s.atu?"":" · ATU off");
+  q(".ams").textContent=`${a.band}: `+(a.stored?text(old):"no match stored")+(active?" · live: "+text(use)+", not stored":changed?" (changed, not stored)":"")+(s.atu?"":" · ATU off");
   const [hz,src]=atuFreq(s),v=atuCalc(m.type,m.l,m.c,hz);
   const key=JSON.stringify([m,Math.round(hz/1000),src,changed]);
   if(am._key!==key){  // redraw only on a change
@@ -455,8 +505,20 @@ function renderAtu(n){
       ?`this brings an antenna of about <b>${fmtZ(v.r,v.x)}</b> (SWR ${v.swr>=99.5?"over 99":v.swr.toFixed(v.swr<10?1:0)}) to 50 Ω. Compensation: resistance <b>${fmtOhm(v.r)} → 50 Ω</b>, reactance <b>${fmtJ(-v.x)}</b>.`
       :"the tuner changes nothing: it suits an antenna of <b>50 Ω</b>.");
   }
-  const lock=!s.online||(s.tune||{}).state==="running"||(!!s.ptt&&!!s.pa);
-  q(".amset").disabled=lock||(a.stored&&!changed);q(".amdel").disabled=lock||!a.stored;q(".amrev").disabled=!am.draft;
+  q(".amlw").style.display=v0?"":"none";q(".amlive").checked=live;
+  const ls=q(".amls"),so=(s.meters||{}).swrOut,sent=active&&atuSame(m,use),base=a.stored?"the stored match":"no coils or capacitors (no match stored)";
+  ls.style.display=live||active?"":"none";
+  const lt=(am.err?`<b>Not switched:</b> ${esc(am.err)}. The amplifier still uses ${active?"the last live setting":base}.`
+    :active?(sent?"The amplifier uses this setting now. It is <b>not stored</b>: Discard, a band change or switching the amplifier off ends it.":"Switching…")
+    :am.draft?(am.want||am.busy?"Switching…":"This change is not in the amplifier yet."):`The amplifier uses ${base}. Change a value to try it.`)
+    +(s.atu?"":" <b>The ATU is off</b>, so the setting has no effect.")
+    +(s.ptt&&so!=null?` SWR out <b>${so.toFixed(2)}</b>`:" Transmit a carrier to see SWR out.");
+  if(ls._t!==lt){ls._t=lt;ls.innerHTML=lt}
+  const h=live?"With Live on, every change switches the relays at once and nothing is stored until you press <b>Store and use</b>."
+    :"Nothing changes in the amplifier until you press <b>Store and use</b>"+(v0?", or switch on <b>Live</b> to try settings without storing.":".");
+  if(am._h!==h){am._h=h;q(".amh").innerHTML=h}
+  const lock=atuLock(s);
+  q(".amset").disabled=lock||(a.stored&&!changed);q(".amdel").disabled=lock||!a.stored;q(".amrev").disabled=!am.draft&&(!active||lock);
 }
 // Only amps that are enabled in the settings are shown and offered in the
 // CAT console and firmware update pickers.

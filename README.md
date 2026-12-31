@@ -19,7 +19,7 @@ and FT-817 CAT over a serial port or TCP ([docs/radios.md](docs/radios.md)).
 > **Updating from 0.3.1 or older:** a bridge that still uses the default password stops keying after the update,
 > **including PTT follow**, until you change the password. A bridge with its own password works as before.
 
-**Status: 1.0.0.** Written for OpenXPA125B 1.0.0-rc2, the newest amplifier firmware so far; older versions work too,
+**Status: 1.1.0.** Written for OpenXPA125B 1.1.0; older versions work too,
 without the functions they do not have. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 | Function | Tested with |
@@ -31,6 +31,7 @@ without the functions they do not have. What changed: [CHANGELOG.md](CHANGELOG.m
 | LCD backlight (`BL`) | real amplifier |
 | Network TX lock while the default password is set | keying with 1.0.0 on a real bridge; the lock itself in the host test and a browser test with mocked data |
 | Tuner panel (`AM`) | real amplifier with 1.0.0-rc2 |
+| Live tuner switching (`AP`, needs OpenXPA125B 1.1.0) | **not on hardware**, only the emulator, the host test and a browser test |
 | Radio links: TCI and Kenwood CAT over TCP, Yaesu CAT over TCP, Hamlib rigctld (band and PTT follow) | Hermes Lite 2 with Thetis, Yaesu FTX-1 |
 | Radio links: FlexRadio, N1MM UDP, Icom/Xiegu CI-V, Yaesu FT-817 | **not on hardware**, only the radio simulator (`tools/rig_sim.py`) and the host test |
 | Fan speed (`FR`) | **not with a fan.** A stock XPA125B has no built-in fan, only a pin header where a 4-pin fan can be added, so the speed reads 0 |
@@ -265,7 +266,7 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
   before polling. After 3 missed replies an amp counts as offline and is probed with `ID;` every 2 s.
 * Polling: `MT ST PT PE` every 250 ms (per amp, configurable), `FP FR` every second,
   `PS OP AT BM BN TO BL TX TU TR AM` every 2 s, `TU` fast while a tune runs. `FP`, `FR`, `BL` and `AM` are no longer
-  polled once the amp answers them with `?;` (OpenXPA125B older than 0.2.8, `AM`: 0.3.3), until it comes back online. Every reply updates a cached state, and changes are reported to
+  polled once the amp answers them with `?;` (OpenXPA125B older than 0.2.8, `AM`: 0.3.3, `AP`: 1.1.0), until it comes back online. Every reply updates a cached state, and changes are reported to
   listeners (web API and MQTT).
 * **Network keying:** `TX1` keys, `TX0` releases. While keyed the bridge repeats `TX1` 2 s before
   the amplifier's timeout (`TO`) runs out, until `TX0`. A web page that disconnects while keyed gets

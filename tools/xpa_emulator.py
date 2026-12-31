@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""XPA125B emulator for the OpenXPA125B CAT protocol (1.0.0, 115200 8N1).
+"""XPA125B emulator for the OpenXPA125B CAT protocol (1.1.0, 115200 8N1).
 
 Also emulates the vendor bootloader's XMODEM-1K receiver ('boot' on the
 console), to test the bridge's firmware update without an amplifier.
@@ -43,7 +43,7 @@ def atu_word(band, m):
 
 
 class Amp:
-    def __init__(self, name="OpenXPA125B", fw="1.0.0"):
+    def __init__(self, name="OpenXPA125B", fw="1.1.0"):
         self.lock = threading.RLock()
         self.ident, self.fw = name, fw
         self.power = 1
@@ -67,7 +67,9 @@ class Amp:
         self.tune_wait = 0.0     # waiting for the carrier until then, 0 = tune has started
         self.carrier_seen = 0.0  # last time the radio sent a carrier during a tune
         self.atu_mem = {}        # band -> (type, L, C)
+        self.live = None         # AP: (band, (type, L, C)), used instead of atu_mem, never stored
         self.am_old = False      # 'am old': firmware before 0.3.3
+        self.ap_old = False      # 'ap old': firmware before 1.1.0
         self.peak = {"po": 0.0, "pi": 0.0, "so": 1.0, "si": 1.0}
         self.no_answer = False
         self.log = False
@@ -87,7 +89,7 @@ class Amp:
 
     def swr(self):
         """SWR at the tuner input: 1.05 with the best match, worse the further away from it"""
-        m = self.atu_mem.get(self.band) if self.atu else None
+        m = (self.live[1] if self.live else self.atu_mem.get(self.band)) if self.atu else None
         if not m or m[1:] == (0, 0):
             return self.load_swr
         return min(1.05 + 0.05 * (abs(m[1] - MATCH[1]) + abs(m[2] - MATCH[2])) + (1.0 if m[0] != MATCH[0] else 0), 9.99)
@@ -102,6 +104,7 @@ class Amp:
             elif carrier:
                 self.tune_wait, self.tune_end = 0.0, now + 3.0
                 self.atu = 1
+                self.live = None  # the search moves the relays
             elif now >= self.tune_wait:
                 self.tune_state = 5
         elif now - self.carrier_seen > 0.5:
@@ -123,6 +126,7 @@ class Amp:
                 print("[emu] CAT TX timeout, back to RX")
             if self.band_mode == 1 and not self.keyed():
                 self.band = self.radio_band
+            self.check_live()
             if self.tune_state == 2:
                 self.tune_tick(now)
             if not self.keyed():
@@ -142,6 +146,10 @@ class Amp:
             swr_out = 1.0 if po == 0 else self.swr()
             for k, v in (("po", po), ("pi", pi), ("so", swr_out), ("si", 1.05 if pi else 1.0)):
                 self.peak[k] = max(v, self.peak[k] * 0.8)
+
+    def check_live(self):
+        if self.live and self.live[0] != self.band:  # a band change ends the live setting
+            self.live = None
 
     def fan(self):
         """(duty 0.1 %, ccr, rpm, pulses/s x10): off below 35 degC, full at 60 degC, 35 % while keyed"""
@@ -169,6 +177,7 @@ class Amp:
                 return "?;"
             c, p = line[:2], line[2:]
             busy = self.keyed() or self.tune_state == 2
+            self.check_live()
 
             def onoff(attr, allow_busy=False):
                 if p == "":
@@ -221,6 +230,8 @@ class Amp:
                 return "TU2;"
             if c == "AM" and not self.am_old:
                 return self.atu_memory(p)
+            if c == "AP" and not self.am_old and not self.ap_old:
+                return self.atu_live(p)
             if c == "TR" and p == "":
                 return "TR%d,%d,%06X;" % (self.tune_state, self.tune_metric, atu_word(self.band, self.atu_mem.get(self.band)))
             if c in m and p == "":
@@ -289,6 +300,25 @@ class Amp:
                 return "RL%06X;" % (1 << min(self.band, 6))
             return "?;"
 
+    def atu_locked(self):
+        return self.tune_state == 2 or self.keyed() and (self.pa or self.drive >= 10)
+
+    def atu_live(self, p):
+        """AP; AP<bb>,<t>,<l>,<c>; AP<bb>,-;"""
+        if p:
+            f = p.split(",")
+            off = len(f) == 2 and f[1] == "-"
+            if len(f) != (2 if off else 4) or not all(x.isdigit() for x in (f[:1] if off else f)):
+                return "?;"
+            m = None if off else tuple(int(x) for x in f[1:])
+            if int(f[0]) != self.band or m and (m[0] > 1 or max(m) > 255):
+                return "E1;"
+            if m or self.live:
+                if self.atu_locked():
+                    return "E3;"
+                self.live = (self.band, m) if m else None
+        return "AP%02d,%d,%03d,%03d;" % ((self.band,) + self.live[1]) if self.live else "AP%02d,-;" % self.band
+
     def atu_memory(self, p):
         """AM; AM<bb>; AM<bb>,<t>,<l>,<c>; AM<bb>,-;"""
         f = p.split(",") if p else []
@@ -305,8 +335,10 @@ class Amp:
         elif len(f) > 1 and not erase:
             return "?;"
         if len(f) > 1:
-            if self.tune_state == 2 or self.keyed() and (self.pa or self.drive >= 10):
+            if self.atu_locked():
                 return "E3;"
+            if band == self.band:
+                self.live = None
             if erase:
                 self.atu_mem.pop(band, None)
             else:
@@ -469,7 +501,8 @@ HELP = """commands:
   band <0..10>    band the radio reports in AUTO mode
   temp <C>        heatsink temperature
   fault <hex>     force fault flags (e.g. 2 = high SWR, 100 = control stalled), 'fault 0' clears
-  am old|ok       firmware before 0.3.3 (AM answers ?;) / normal
+  am old|ok       firmware before 0.3.3 (AM and AP answer ?;) / normal
+  ap old|ok       firmware before 1.1.0 (AP answers ?;) / normal
   fan stuck|ok    tacho reads 0 (fan blocked) / normal
   up ok|e2|e1|old answer to UP: arm with a token / refuse with E2 / reject the token
                   with E1 / old firmware (?;)
@@ -508,6 +541,8 @@ def console(amp):
                     amp.up_reply = {"ok": "UP1;", "e2": "E2;", "e1": "E1;", "old": "?;"}[w[1]]
                 elif w[0] == "am":
                     amp.am_old = w[1] == "old"
+                elif w[0] == "ap":
+                    amp.ap_old = w[1] == "old"
                 elif w[0] == "fan":
                     amp.fan_stuck = w[1] == "stuck"
                 elif w[0] == "boot":

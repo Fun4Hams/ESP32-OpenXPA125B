@@ -22,7 +22,9 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'virtual serial port' "$WORK/emu.log" 
 PTY=$(sed -n 's/.*virtual serial port: //p' "$WORK/emu.log")
 "$WORK/tuner_test" "$PTY" "$WORK/console"
 rc=$?
-n=$(grep -c '^\[emu\] AM; -> ?;' "$WORK/emu.log")
-if [ "$n" = 1 ]; then echo "PASS  AM is asked only once on older firmware"
-else echo "FAIL  AM asked $n times on older firmware"; rc=1; fi
+for c in AM AP; do
+  n=$(grep -c "^\[emu\] $c; -> ?;" "$WORK/emu.log")
+  if [ "$n" = 1 ]; then echo "PASS  $c is asked only once on older firmware"
+  else echo "FAIL  $c asked $n times on older firmware"; rc=1; fi
+done
 exit $rc

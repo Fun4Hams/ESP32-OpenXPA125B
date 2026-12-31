@@ -135,8 +135,16 @@ int main(int argc, char **argv) {
                           "{\"atuMatch\":\"20m,1,2,3,4\"}"})
     check(set(bad).startsWith("error: atuMatch"), (std::string("refused: ") + bad).c_str(), set(bad));
 
+  eq("atuLive object", set("{\"atuLive\":{\"band\":\"20m\",\"type\":1,\"l\":18,\"c\":7}}"), "AP05,1,018,007;");
+  eq("atuLive off", set("{\"atuLive\":{\"band\":\"20m\",\"off\":true}}"), "AP05,-;");
+  eq("atuLive text", set("{\"atuLive\":\"6m,0,1,2\"}"), "AP10,0,001,002;");
+  eq("atuLive after atuMatch", set("{\"atuLive\":\"20m,-\",\"atuMatch\":\"20m,-\"}"), "AM05,-;AP05,-;");
+  for (const char *bad : {"{\"atuLive\":{\"type\":1,\"l\":18,\"c\":7}}", "{\"atuLive\":{\"band\":\"20m\",\"erase\":true}}",
+                          "{\"atuLive\":{\"band\":\"20m\",\"type\":1,\"l\":256,\"c\":7}}", "{\"atuLive\":{\"band\":\"20m\",\"off\":false}}"})
+    check(set(bad).startsWith("error: atuLive"), (std::string("refused: ") + bad).c_str(), set(bad));
+
   amps.begin();
-  expect("online, version", "fw", nullptr, "\"1.0.0\"", 4000);
+  expect("online, version", "fw", nullptr, "\"1.1.0\"", 4000);
   expect("no match stored", "atuMatch", nullptr, "{\"band\":\"20m\",\"stored\":false,\"type\":null,\"l\":null,\"c\":null}", 3000);
 
   eq("store a match", cat(set("{\"atuMatch\":{\"band\":\"20m\",\"type\":1,\"l\":3,\"c\":9}}")), "AM05,1,003,009;");
@@ -149,6 +157,41 @@ int main(int argc, char **argv) {
   emulator("band 5");
   expect("and back", "atuMatch", nullptr, m20, 4000);
 
+  // live setting (AP): used at once, never stored
+  const char *none20 = "{\"band\":\"20m\",\"active\":false,\"type\":null,\"l\":null,\"c\":null}";
+  expect("no live setting", "atuLive", nullptr, none20, 3000);
+  eq("live setting", cat(set("{\"atuLive\":{\"band\":\"20m\",\"type\":0,\"l\":5,\"c\":6}}")), "AP05,0,005,006;");
+  expect("state has it at once", "atuLive", nullptr, "{\"band\":\"20m\",\"active\":true,\"type\":0,\"l\":5,\"c\":6}", 50);
+  check(text(state()["atuMatch"]) == m20, "stored match unchanged", text(state()["atuMatch"]));
+  eq("nor in the amp", cat("AM"), "AM05,1,003,009;");
+  eq("live setting for another band refused", cat("AP03,0,1,2"), "E1;");
+  emulator("band 3");
+  expect("a band change ends it", "atuLive", nullptr, "{\"band\":\"40m\",\"active\":false,\"type\":null,\"l\":null,\"c\":null}", 4000);
+  emulator("band 5");
+  expect("not back on the old band", "atuLive", nullptr, none20, 4000);
+  cat("AP05,0,5,6");
+  eq("back to the stored match", cat(set("{\"atuLive\":\"20m,-\"}")), "AP05,-;");
+  expect("in the state", "atuLive", nullptr, none20, 50);
+  cat("AP05,0,5,6");
+  eq("storing", cat("AM05,1,3,9"), "AM05,1,003,009;");
+  expect("ends the live setting at once", "atuLive", nullptr, none20, 50);
+  eq("also in the amp", cat("AP"), "AP05,-;");
+  cat("OP0");
+  emulator("ptt on");
+  run(300);
+  eq("live setting under low drive, PA off", cat("AP05,1,18,7"), "AP05,1,018,007;");
+  expect("SWR out follows", "meters", "swrOut", "1.05", 3000);
+  emulator("ptt off");
+  run(300);
+  cat("OP1");
+  emulator("ptt on");
+  run(300);
+  eq("live setting refused while keyed with the PA on", cat("AP05,1,18,8"), "E3;");
+  emulator("ptt off");
+  run(300);
+  cat("OP0");
+  cat("AP05,-");
+
   cat("TU1");
   expect("tune waits for the carrier", "tune", "state", "\"running\"", 500);
   expect("tune without carrier", "tune", "state", "\"no carrier\"", 3500);
@@ -157,9 +200,11 @@ int main(int argc, char **argv) {
   check(text(state()["atuMatch"]) == m20, "stored match kept", text(state()["atuMatch"]));
   emulator("ptt on");
   run(300);
+  cat("AP05,0,5,6");
   cat("TU1");
   expect("tune with carrier", "tune", "state", "\"ok\"", 5000);
   expect("new match read right after it", "atuMatch", nullptr, "{\"band\":\"20m\",\"stored\":true,\"type\":1,\"l\":18,\"c\":7}", 500);
+  expect("the tune ended the live setting", "atuLive", nullptr, none20, 500);
   cat("OP0");
   emulator("ptt off");
   run(300);
@@ -179,6 +224,16 @@ int main(int argc, char **argv) {
   emulator("fault 0");
   expect("cleared", "faults", nullptr, "[]", 1000);
 
+  // firmware 1.0.0: AM, but no AP
+  emulator("off");
+  expect("offline", "online", nullptr, "false", 4000);
+  emulator("ap old");
+  emulator("on");
+  expect("online again", "online", nullptr, "true", 4000);
+  run(2500);
+  expect("firmware 1.0.0: atuLive unknown", "atuLive", nullptr, "null", 100);
+  expect("firmware 1.0.0: atuMatch works", "atuMatch", "stored", "false", 100);
+
   // firmware without AM
   emulator("off");
   expect("offline", "online", nullptr, "false", 4000);
@@ -188,6 +243,7 @@ int main(int argc, char **argv) {
   expect("online again", "online", nullptr, "true", 4000);
   run(4500);
   expect("older firmware: atuMatch unknown", "atuMatch", nullptr, "null", 100);
+  expect("older firmware: atuLive unknown", "atuLive", nullptr, "null", 100);
   expect("older firmware stays online", "online", nullptr, "true", 100);
 
   printf(fails ? "%d failed\n" : "all passed\n", fails);

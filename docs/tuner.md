@@ -11,15 +11,31 @@ card shows the setting of the band in use and lets you change it (CAT command `A
 * **Impedance:** the antenna impedance R ± jX that this setting brings to 50 Ω, the SWR such an antenna has
   without the tuner, and what the tuner compensates. It is calculated for the frequency of the radio the amp
   follows, or for the middle of the band.
+* **Live** (needs OpenXPA125B 1.1.0 or later): every change switches the relays at once, without storing it. See below.
 * **Store and use** sends the setting to the amplifier, which stores it for this band and switches the relays at
-  once. Before that, nothing changes in the amplifier. **Erase** removes the band's setting: with the ATU on, the
+  once. Without *Live*, nothing changes in the amplifier before that. **Erase** removes the band's setting: with the ATU on, the
   amplifier then tries to tune at the next transmission.
 
 The amplifier refuses a change (`E3`) while it tunes, while it is keyed with the PA on, or with 10 W drive or more.
 
-To find a match: switch the PA off and the ATU on, transmit a carrier of 1 to 5 W, change L, C and the capacitor
-side, store, wait about 2 s and read *SWR out*. Switch the PA on only when it is low, and start with low drive.
+To find a match: switch the PA off, the ATU and *Live* on, transmit a carrier of 1 to 5 W, change L, C and the capacitor
+side, wait about 2 s and read *SWR out*. When it is low, press *Store and use*. Without *Live*, store each setting to
+try it. Switch the PA on only when it is low, and start with low drive.
 A bad setting gives the PA a high SWR.
+
+## Live switching
+
+With *Live* on, the panel sends each change to the amplifier (CAT command `AP`), which switches the relays but leaves the
+stored setting alone. While you drag a slider, at most five settings a second are sent, and always the last one.
+
+* The panel says whether the amplifier uses the live setting, and shows *SWR out* while the amp is keyed.
+* The live setting stays in use, also when you transmit again or close the page, until you store it, press **Discard**, switch
+  *Live* off, change the band, tune, or switch the amplifier off. Every open web page shows it.
+* Under PA power the relays do not switch. The panel then says *Not switched*, and the change stays on the page: change a
+  value again after the transmission to send it.
+* The switch is remembered in the browser and counts for all amplifiers on the page.
+
+Other programs use the field `atuLive`, see [api.md](api.md).
 
 ## How exact are the values?
 

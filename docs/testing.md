@@ -47,7 +47,8 @@ prints every command. While it runs, type on its console:
 | `band <0..10>` | band from the radio's band voltage (AUTO mode) |
 | `temp <C>` | heatsink temperature (> 70 °C sets the warning) |
 | `fault <hex>` | force fault flags (`fault 100` = control stalled), `fault 0` clears |
-| `am old` / `am ok` | firmware before 0.3.3, `AM` answers `?;` / normal |
+| `am old` / `am ok` | firmware before 0.3.3, `AM` and `AP` answer `?;` / normal |
+| `ap old` / `ap ok` | firmware before 1.1.0, `AP` answers `?;` / normal |
 | `fan stuck` / `fan ok` | fan tacho reads 0 although the PWM runs / normal |
 | `boot [nak N] [checksum]` | start the bootloader's XMODEM-1K update mode (like PA + BAND + POWER, then PA) |
 | `up ok` / `up e2` / `up e1` / `up old` | `UP`: arm with a token (default) / refuse with `E2` / reject the token with `E1` / old firmware (`?;`) |
@@ -93,8 +94,8 @@ before anything is erased. ArduinoJson is taken from `.pio/libdeps` after the fi
 ## CAT driver (`tools/tuner_test/run.sh`)
 
 Runs the bridge's CAT driver and JSON layer (`src/cat/cat_port.cpp`, `src/amp_json.cpp`), compiled for the computer,
-against the emulator. It checks the tuner setting (`AM`: set, erase, band change, refusals), the tune results including
-"no carrier", the "control stalled" fault, that network TX is refused while the password is the default, and that older firmware without `AM` still works. Same requirements as above.
+against the emulator. It checks the tuner setting (`AM`: set, erase, band change, refusals), the live setting (`AP`), the tune results including
+"no carrier", the "control stalled" fault, that network TX is refused while the password is the default, and that older firmware without `AM` or `AP` still works. Same requirements as above.
 
 ```sh
 tools/tuner_test/run.sh
@@ -141,6 +142,7 @@ watch the amp follow. With a USB serial adapter (3.3 V) on the radio UART, `--se
    that the amp follows only while nothing is keyed and that the web page warns while the bands differ.
    Try PTT follow only into a dummy load, at low power.
 8. Tuner panel (OpenXPA125B 0.3.3 or later), PA off, 1 to 5 W: store a setting, check *SWR out*, change the band and
-   back, and check that the setting is still there. Press *Tune* without a carrier: the result is "no carrier".
+   back, and check that the setting is still there. With OpenXPA125B 1.1.0 or later, switch *Live* on, change L and C, check
+   that *SWR out* follows, and that *Discard* brings the stored setting back. Press *Tune* without a carrier: the result is "no carrier".
 9. Amplifier firmware update: flash the current `.xgf` again on the *XPA firmware* tab and check that the amp
    starts and comes back online on the bridge.

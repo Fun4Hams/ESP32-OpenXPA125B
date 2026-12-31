@@ -12,13 +12,14 @@ Amplifiers are numbered from 1. Values are in physical units; `null` means not k
 {
   "amp": 1, "name": "XPA125B #1", "enabled": true, "online": true,
   "flashing": false,
-  "id": "OpenXPA125B", "fw": "1.0.0",
+  "id": "OpenXPA125B", "fw": "1.1.0",
   "power": true, "pa": true, "paInLine": false, "atu": true,
   "bandMode": "AUTO", "band": "20m", "bandIndex": 5,
   "ptt": false, "catTx": false, "txHold": false, "txTimeout": 10, "txKeepAlive": true, "backlight": true,
   "flags": 0, "faults": [], "trip": false, "warning": false,
   "tune": {"state": "ok", "metric": 412, "word": "108E48"},
   "atuMatch": {"band": "20m", "stored": true, "type": 1, "l": 18, "c": 7},
+  "atuLive": {"band": "20m", "active": false, "type": null, "l": null, "c": null},
   "meters": {"powerIn": 4.2, "powerOut": 98.5, "swrIn": 1.05, "swrOut": 1.21,
              "temp": 38.5, "current": 15.2, "voltage": 13.62, "alc": 2730},
   "fan": {"duty": 35.0, "pwm": 1750, "rpm": 2100, "tacho": 70.0},
@@ -49,6 +50,9 @@ amp switched its PA off because its control loop or measurement stopped (OpenXPA
 antenna output, `l` and `c` 0…255, one bit per relay (see [tuner.md](tuner.md)). With `stored` false the band has none and
 the three values are `null`. `atuMatch` itself is `null` until it has been read, and for OpenXPA125B older than 0.3.3.
 
+`atuLive` is the live tuner setting (`AP`): with `active` true the amp uses these values instead of `atuMatch`, without
+having stored them. It is `null` until it has been read, and for OpenXPA125B older than 1.1.0.
+
 ## Set fields
 
 Used by REST, WebSocket and MQTT. Several fields can be sent at once; they are sent to the
@@ -64,6 +68,7 @@ amp in this order:
 | `txKeepAlive` | `true` / `false` | none: stored on the bridge, applied before the other fields (see *TX watchdog*) |
 | `backlight` | `true` / `false` | `BL1` / `BL0` (LCD backlight, stored in the amp) |
 | `atuMatch` | `{"band": "20m", "type": 1, "l": 18, "c": 7}` or `{"band": "20m", "erase": true}`; as text `20m,1,18,7` or `20m,-` | `AMbb,t,lll,ccc` / `AMbb,-`: stores or erases the tuner setting of that band, which must always be named |
+| `atuLive` | `{"band": "20m", "type": 1, "l": 18, "c": 7}` or `{"band": "20m", "off": true}`; as text `20m,1,18,7` or `20m,-` | `APbb,t,lll,ccc` / `APbb,-`: switches the tuner relays without storing, or goes back to the stored setting. `band` must be the band in use, otherwise the amp answers `E1`. Ends by itself on a band change, a tune or an `atuMatch` for this band |
 | `tune` | `true` | `TU1` (needs a carrier of 0.5 to 10 W that starts within 2 s) |
 | `tx` | `true` / `false` | `TX1` / `TX0` (see below) |
 | `power` | `false` | `PS0` (switches the amp off; it cannot be switched on over CAT) |
@@ -242,7 +247,7 @@ Configure under `mqtt` in `/api/config` (`enabled`, `host`, `port`, `user`, `pas
 | `base/ampN/availability` | out, retained | `online` / `offline`: amp answers on CAT |
 | `base/ampN/state` | out, retained | state JSON; meters at most once a second |
 | `base/ampN/set` | in | set fields as JSON, e.g. `{"pa":true}` |
-| `base/ampN/set/<field>` | in | one field as text: `set/pa` `ON`, `set/band` `20m`, `set/bandMode` `AUTO`, `set/tune` `ON`, `set/backlight` `OFF`, `set/txTimeout` `5`, `set/txKeepAlive` `OFF`, `set/atuMatch` `20m,1,18,7`, `set/power` `OFF` |
+| `base/ampN/set/<field>` | in | one field as text: `set/pa` `ON`, `set/band` `20m`, `set/bandMode` `AUTO`, `set/tune` `ON`, `set/backlight` `OFF`, `set/txTimeout` `5`, `set/txKeepAlive` `OFF`, `set/atuMatch` `20m,1,18,7`, `set/atuLive` `20m,1,18,7`, `set/power` `OFF` |
 | `base/ampN/result` | out | results of set commands, or `{"ok":false,"error":...}` |
 | `base/ampN/tx` | in | `ON` = TX1 (held until `OFF`; with `txKeepAlive` off repeat it within `txTimeout`), `OFF` = TX0 |
 | `base/ampN/cat` | in | raw CAT command; answer on `base/ampN/cat/reply` |

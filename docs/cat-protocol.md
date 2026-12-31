@@ -1,6 +1,6 @@
 # OpenXPA125B CAT protocol
 
-Valid for firmware 1.0.0-rc2. From 1.0.0 on, existing commands keep their meaning in all 1.x versions. New
+Valid for firmware 1.1.0. From 1.0.0 on, existing commands keep their meaning in all 1.x versions. New
 commands, new `ST` bits and new `TU` states can be added, so ignore the ones you do not know.
 
 Port: rear 3.5 mm "CI-V" jack (USART3, PB10 TX / PB11 RX, 3.3 V TTL).
@@ -36,7 +36,7 @@ Settings changed over CAT are stored in the EEPROM exactly like a key press, in 
 | Cmd | Set | Read reply | Meaning |
 |---|---|---|---|
 | `ID` | | `IDOpenXPA125B;` | identify |
-| `FV` | | `FV1.0.0-rc2;` | firmware version |
+| `FV` | | `FV1.1.0;` | firmware version |
 | `UP` | `UP1`, then `UP<token>` | `UP1;` | **firmware update, two stages.** `UP1` arms and replies `UP<token>;` (a random number 1000..9999); the display shows "FW UPDATE ARMED". Sending `UP<token>;` within 5 s replies `UP2;` and starts the vendor bootloader's update mode, as if PA + BAND were held at power-on and UPDATE pressed: the application is erased and the bootloader waits for the `.xgf` over XMODEM-1K at 115200 on this jack. After `UP2;` the jack talks to the bootloader, not CAT. A wrong token (`E1;`), any other command or the timeout disarms. `E3;` while keyed (rear PTT or `TX1`) or tuning; `E2;` if the bootloader is not the known V1.0.00 (checked by CRC-32). Read: `UP0;` not supported, `UP1;` supported, `UP<token>;` armed. See the note below. |
 | `PS` | `PS0` | `PS1;` | power. `PS0` replies `PS0;`, then shuts down like the power key (PA off, 1 s, PWR_EN released). The unit cannot be switched on over CAT. |
 | `OP` | `OP0`/`OP1` | `OP1;` | PA setting off/on (the "PA" key). With 1 the PA is switched in on the next PTT. |
@@ -45,6 +45,7 @@ Settings changed over CAT are stored in the EEPROM exactly like a key press, in 
 | `TU` | `TU1` | `TU<s>;` | `TU1` starts a tune (like a long ATU press). Needs a low-power carrier (0.5 W to < 10 W) from the radio, which must start within 2 s. Read: 0 none yet, 1 OK, 2 running, 3 failed (no match ≤ 650), 4 aborted (drive ≥ 10 W), 5 no carrier (or lost for more than 0.5 s). Only a successful tune is stored; otherwise the previous match stays, or the relays go to 0 if there is none. A tune that starts leaves the ATU in line and switches the ATU setting (`AT`) on. |
 | `TR` | | `TR<s>,<metric>,<hhhhhh>;` | last tune: state as in `TU`, final bridge metric (lower is better, ≤ 650 = success), stored ATU word for the current band (000000 = no memory) |
 | `AM` | `AM<bb>,<t>,<lll>,<ccc>` | `AM05,1,018,007;` | **ATU memory by hand**: set and store the ATU relays of band `bb` (numbers as in `BN`). `AM;` reads the band in use, `AM<bb>;` any band, `AM<bb>,-;` erases it. See [below](#setting-the-atu-by-hand-am). |
+| `AP` | `AP<bb>,<t>,<lll>,<ccc>` | `AP05,-;` | **live ATU setting** (from 1.1.0): switches the ATU relays like `AM`, but stores nothing. Only for the band in use. `AP<bb>,-;` goes back to the stored match. Read: the live setting, or `AP<bb>,-;` if there is none. See [below](#trying-settings-without-storing-ap). |
 | `BM` | `BM0`/`BM1` | `BM1;` | band mode: **1 = AUTO** (band voltage from the radio), **0 = MANUAL** (keys/CAT). Same coding as the stock EEPROM. |
 | `BN` | `BN00`..`BN10` | `BN05;` | band in use: 00 = 160 m, 01 = 80, 02 = 60, 03 = 40, 04 = 30, 05 = 20, 06 = 17, 07 = 15, 08 = 12, 09 = 10, 10 = 6 m. Setting a band switches to MANUAL. |
 | `AL` | | `AL<n>;` | ALC output, DAC counts (2730 = no reduction, as in stock) |
@@ -118,14 +119,31 @@ To find a match by hand, with the radio at 1 to 5 W:
 
 1. `OP0;` (PA off), `AT1;` (ATU on), select the band, and store a start value, for example `AM05,0,000,000;`.
 2. Key the amp (rear PTT, or `TX1;` repeated within the `TO` time) and transmit a carrier.
-3. Change `l`, `c` and `t` with `AM`, wait about 2 s, and read `SO;`, the SWR at the tuner input
-   (needs about 1 W). Repeat until it is lowest. Each `AM` writes the EEPROM, so do not sweep all
-   values in an endless script.
+3. Change `l`, `c` and `t` with `AP` (before 1.1.0: `AM`), wait about 2 s, and read `SO;`, the SWR at the
+   tuner input (needs about 1 W). Repeat until it is lowest, then store it with `AM`. Each `AM` writes the
+   EEPROM, so do not use it to sweep all values.
 4. Unkey, `OP1;`, and check `SO;` again with the PA on, starting with low drive.
 
 All relays can be set on every band. The tuner itself uses fewer on the higher bands: on 20 m `l` bits 1..5 and
 `c` bits 0..4, on 15 m `l` bits 1..4 and `c` bits 0..4, on 60, 30, 17, 12, 10 and 6 m `l` bits 1..4 and
 `c` bits 0..3. A bad setting gives a high SWR to the PA, so always check at low power first.
+
+### Trying settings without storing (`AP`)
+
+`AP<bb>,<t>,<l>,<c>;` (from firmware 1.1.0) switches the ATU relays at once and writes nothing to the EEPROM. The
+fields are the same as for `AM`, and `AM;` still reads the stored match. The live setting is used instead of the
+stored match, also when the amp is keyed again, and a band without a stored match is not tuned at PTT while it is active.
+It ends, and the stored match is used again, when
+
+* `AP<bb>,-;` is sent,
+* the band changes, or the amplifier is switched off,
+* `AM` stores or erases the match of this band,
+* a tune finds its carrier and starts to search. A tune that ends with state 4 or 5 keeps the live setting.
+
+There is no timeout. The ATU has to be on (`AT1`) for the setting to have an effect.
+
+Errors: `E1;` value out of range or `bb` is not the band in use, `E3;` in the same cases as `AM`. That also applies to
+`AP<bb>,-;` if there is a live setting to end. Older firmware answers `?;`.
 
 ### Firmware update over CAT (`UP`)
 

@@ -6,6 +6,8 @@
   change goes back to the stored one. Needs OpenXPA125B 1.1.0 (CAT command `AP`). With older firmware the panel works
   as before.
 * `atuLive` in the amp state and as set field (REST, WebSocket, MQTT `set/atuLive`).
+* Fixed: *Hold to transmit* did not send `TX0` when the page lost the focus or was hidden while the button was held, so
+  the bridge kept the amp keyed. The bridge refused the command with "no such amplifier". Also in 1.0.0.
 * Emulator: `AP`, and `ap old` for older firmware. `tools/tuner_test/` checks it.
 * Tested against the emulator only, not on a real amplifier yet.
 

@@ -284,6 +284,7 @@ async function connect(){
 }
 function send(obj,cb){
   if(!ws||ws.readyState!==1){toast("not connected",true);return}
+  if(obj.amp)obj.amp=+obj.amp;  // object keys are text, the bridge wants a number
   obj.id=++reqId;pending[obj.id]=cb||(r=>{
     if(r.error)toast(r.error,true);
     else if(r.ok===false){const f=(r.results||[]).find(x=>x.status!=="ok");toast(f?`${f.cmd} ${f.error||f.status}`:"failed",true)}
@@ -388,7 +389,7 @@ function buildCards(){
     const edit=ch=>{if(!amps[n]||!amps[n].atuMatch)return;am.draft={...cur(),...ch};am.want=atuLiveOn();am.err="";renderAtu(n);atuPush(n)};
     c.querySelector(".amlive").onchange=e=>{
       localStorage.setItem("atuLive",e.target.checked?"1":"");
-      for(const k in amps){  // the switch counts for all amps on this page
+      for(const k of Object.keys(amps).map(Number)){  // the switch counts for all amps on this page
         const x=$("#amp"+k+" .atum");if(!x)continue;
         x.err="";
         if(e.target.checked){x.want=!!x.draft;atuPush(k)}else atuLiveEnd(k,true);

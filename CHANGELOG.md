@@ -9,7 +9,8 @@
 * Fixed: *Hold to transmit* did not send `TX0` when the page lost the focus or was hidden while the button was held, so
   the bridge kept the amp keyed. The bridge refused the command with "no such amplifier". Also in 1.0.0.
 * Emulator: `AP`, and `ap old` for older firmware. `tools/tuner_test/` checks it.
-* Tested against the emulator only, not on a real amplifier yet.
+* Live tuner switching is tested on a real amplifier. The *Hold to transmit* fix is tested in a browser with a simulated
+  amplifier.
 
 ## 1.0.0
 * First stable release.

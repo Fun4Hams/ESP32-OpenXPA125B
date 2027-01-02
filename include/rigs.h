@@ -18,6 +18,7 @@
 #include <functional>
 #include <mutex>
 #include <vector>
+#include "dns_lookup.h"
 #include "config.h"
 #include "rig/rig_proto.h"
 #include "settings.h"
@@ -74,6 +75,7 @@ class RigLink : public rig::Sink {
   bool serial_ = false;
   rig::Protocol *proto_ = nullptr;
   WiFiClient tcp_;
+  DnsLookup dns_;
   WiFiUDP udp_;
   bool udpOpen_ = false;
   HardwareSerial *uart_ = nullptr;

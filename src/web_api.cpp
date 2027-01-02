@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web_api.h"
+#include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <Update.h>
@@ -67,6 +68,7 @@ static void infoToJson(JsonObject o) {
   o["rigs"] = XPA_MAX_RIGS;
   o["ip"] = net.ip().toString();
   o["network"] = net.statusText();
+  o["dns"] = WiFi.dnsIP().toString();  // 0.0.0.0 = none
   o["mqtt"] = mqtt::statusText();
   o["allowNetTx"] = settings.netTxAllowed();  // in effect, not only the setting
   o["defaultPassword"] = settings.defaultPassword();

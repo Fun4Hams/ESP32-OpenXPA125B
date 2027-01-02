@@ -77,6 +77,12 @@ needed (g++ or clang and python3, about 35 s): `TX1` held past the timeout, TX k
 repeat, keyed with the application's own repeats), `TX0`, and PTT follow with keep-alive off. It also checks that the
 longest reply, `RA` with 62 characters, is accepted.
 
+## MQTT reconnect (`tools/mqtt_test/run.sh`)
+
+Runs the MQTT bridge (`src/mqtt_bridge.cpp`, `src/dns_lookup.cpp`, compiled for the computer) with a simulated network,
+name lookup and broker, in simulated time: outages, lookups that fail or never answer, failed subscriptions. Needs g++
+and a firmware build before (for ArduinoJson).
+
 ## Firmware update sender (`tools/flasher_test/run.sh`)
 
 Runs the bridge's own XMODEM-1K sender (`src/xpa_flasher.cpp`, compiled for the computer with small mocks in

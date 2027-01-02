@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.1
+* MQTT could stay disconnected after a WiFi outage until a reboot (`connect failed (state -2)`), because the bridge
+  could no longer look up the broker's name. Both likely causes are handled: no DNS server after reconnecting (the bridge then
+  uses the last working one, or the router), and a lookup that hangs in the ESP32 network library and blocks every later
+  one (lookups now run inside the network task). Also for radio links over TCP.
+* `/api/info` has `dns`, the DNS server in use.
+* If the lookup still fails, the bridge uses the last address the broker was reached at.
+* An MQTT name lookup no longer holds up the main loop, which also talks to the amplifiers.
+* The MQTT status says what failed (lookup, connection or login) and counts the failed attempts.
+* The connection is made again if sending `online` or a command subscription fails.
+* `tools/mqtt_test/run.sh`: host test of the MQTT reconnect. Also tested on a real bridge (ESP32 DevKit): MQTT came back
+  by itself after a WiFi outage long enough to open the setup access point.
+
 ## 1.1.0
 * **Live tuner switching:** with *Live* on in the tuner panel, every change of L, C or the capacitor side switches the
   relays at once, without storing, and the panel shows *SWR out*. *Store and use* saves the setting; *Discard* or a band

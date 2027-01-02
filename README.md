@@ -19,12 +19,13 @@ and FT-817 CAT over a serial port or TCP ([docs/radios.md](docs/radios.md)).
 > **Updating from 0.3.1 or older:** a bridge that still uses the default password stops keying after the update,
 > **including PTT follow**, until you change the password. A bridge with its own password works as before.
 
-**Status: 1.1.0.** Written for OpenXPA125B 1.1.0; older versions work too,
+**Status: 1.1.1.** Written for OpenXPA125B 1.1.0; older versions work too,
 without the functions they do not have. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 | Function | Tested with |
 |---|---|
 | CAT on two amplifiers, web page, REST, WebSocket, MQTT set/get | real amplifiers, ESP32 DevKit |
+| MQTT reconnect after a WiFi outage with the setup access point open | real bridge, ESP32 DevKit |
 | Network TX: `TX1` held past the amp's timeout, `TX0` releases | real amplifier, dummy load |
 | TX watchdog (*TX keep-alive* off) | real amplifier |
 | Amplifier firmware update over CAT (`UP`, XMODEM-1K) | real amplifier |
@@ -292,6 +293,7 @@ On the ESP32-S3 the console runs on the native USB port, so UART0 is free for th
 | `src/amp_json.cpp` | JSON state and set commands shared by all interfaces |
 | `src/web_api.cpp` | HTTP server: REST under `/api`, WebSocket `/ws` |
 | `src/mqtt_bridge.cpp` | MQTT and Home Assistant discovery |
+| `src/dns_lookup.cpp` | Name lookup for the MQTT broker and radio links |
 | `src/xpa_flasher.cpp` | amplifier firmware update: XMODEM-1K sender on a CAT port |
 | `include/app_lock.h` | lock between the web server task and `loop()` |
 | `docs/api.md` | REST, WebSocket and MQTT reference |

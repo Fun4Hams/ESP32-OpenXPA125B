@@ -3,10 +3,12 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <atomic>
+#include <memory>
 #include "amp_json.h"
 #include "amps.h"
 #include "app_lock.h"
 #include "config.h"
+#include "dns_lookup.h"
 #include "net_manager.h"
 #include "rigs.h"
 #include "settings.h"
@@ -32,12 +34,19 @@ static uint32_t lastRigPub = 0;
 #define MQTT_RETAINED_WINDOW_MS 2000
 static uint32_t subscribedAt = 0;
 static String lastError = "not started";
+static DnsLookup dns;
+static bool resolving = false;
+static uint32_t failedConnects = 0;  // since the last connection
+// Last address the broker was reached at, used when the name lookup fails
+static String knownHost;
+static IPAddress knownIp;
 
 String baseTopic() { return base; }
 
 String statusText() {
   if (!settings.mqttEnabled) return "disabled";
   if (client.connected()) return "connected to " + host;
+  if (failedConnects) return lastError + ", " + String(failedConnects) + " failed attempts, retrying";
   return lastError;
 }
 
@@ -380,26 +389,44 @@ static void onMessage(char *topicC, byte *payload, unsigned int len) {
 
 // ---------------------------------------------------------------------------
 
-static void connect() {
+static void connectFailed(const String &why) {
   lastTry = millis();
-  host = settings.mqttHost;
+  failedConnects++;
+  lastError = why;
+  Serial.printf("[mqtt] %s (attempt %u)\n", why.c_str(), (unsigned)failedConnects);
+}
+
+static void connect(IPAddress ip) {
+  lastTry = millis();
   String h = settings.hostname;
   base = (settings.mqttBaseTopic.isEmpty() ? String("openxpa") : settings.mqttBaseTopic) + "/" + h;
-  client.setServer(host.c_str(), settings.mqttPort);
   String will = base + "/status";
-  Serial.printf("[mqtt] connecting to %s:%u as %s\n", host.c_str(), settings.mqttPort, clientId.c_str());
+  Serial.printf("[mqtt] connecting to %s (%s):%u as %s\n", host.c_str(), ip.toString().c_str(), settings.mqttPort,
+                clientId.c_str());
+  // Open the connection here, PubSubClient then uses it: this way the status
+  // tells an unreachable broker from a refused login.
+  tcp.stop();
+  client.setServer(ip, settings.mqttPort);
+  errno = 0;
+  if (!tcp.connect(ip, settings.mqttPort, 3000)) {
+    String why = "cannot reach " + ip.toString() + ":" + String(settings.mqttPort);
+    if (errno && errno != EINPROGRESS) why += " (error " + String(errno) + ")";
+    connectFailed(why);
+    return;
+  }
   bool ok = settings.mqttUser.isEmpty()
                 ? client.connect(clientId.c_str(), will.c_str(), 1, true, "offline")
                 : client.connect(clientId.c_str(), settings.mqttUser.c_str(), settings.mqttPass.c_str(),
                                  will.c_str(), 1, true, "offline");
   if (!ok) {
-    lastError = "connect failed (state " + String(client.state()) + ")";
-    Serial.println("[mqtt] " + lastError);
+    connectFailed("login failed (state " + String(client.state()) + ")");
+    tcp.stop();
     return;
   }
-  lastError = "";
+  knownHost = host;
+  knownIp = ip;
   Serial.println("[mqtt] connected, base topic " + base);
-  publish(will, "online", true);
+  ok = publish(will, "online", true);
 
   JsonDocument info;
   info["firmware"] = FW_VERSION;
@@ -413,17 +440,45 @@ static void connect() {
 
   for (int i = 0; i < XPA_MAX_AMPS; i++) {
     String t = base + "/amp" + String(i + 1) + "/set";
-    client.subscribe(t.c_str());
-    client.subscribe((t + "/+").c_str());
-    client.subscribe((base + "/amp" + String(i + 1) + "/tx").c_str());
-    client.subscribe((base + "/amp" + String(i + 1) + "/cat").c_str());
+    ok &= client.subscribe(t.c_str());
+    ok &= client.subscribe((t + "/+").c_str());
+    ok &= client.subscribe((base + "/amp" + String(i + 1) + "/tx").c_str());
+    ok &= client.subscribe((base + "/amp" + String(i + 1) + "/cat").c_str());
     lastOnline[i] = !amps[i].state().online;  // force availability publish
     dirty[i] = 0xFFFFFFFF;
   }
-  for (int r = 0; r < XPA_MAX_RIGS; r++) client.subscribe(rigTopic(r, "set").c_str());
+  for (int r = 0; r < XPA_MAX_RIGS; r++) ok &= client.subscribe(rigTopic(r, "set").c_str());
+  if (!ok) {  // without these the bridge looks offline or ignores commands
+    client.disconnect();
+    connectFailed("connection lost while subscribing");
+    return;
+  }
+  lastError = "";
+  failedConnects = 0;
   rigDirty = (1u << XPA_MAX_RIGS) - 1;
   subscribedAt = millis();
   publishAllDiscovery();
+}
+
+// Called while there is no connection: look the broker up, then connect.
+static void connectStep() {
+  if (!resolving) {
+    if (millis() - lastTry < MQTT_RETRY_MS) return;
+    host = settings.mqttHost;
+    dns.start(host);
+    resolving = true;
+  }
+  DnsLookup::State st = dns.poll();
+  if (st == DnsLookup::Busy) return;
+  resolving = false;
+  if (st == DnsLookup::Done) {
+    connect(dns.ip());
+  } else if (knownHost == host) {
+    Serial.printf("[mqtt] cannot resolve %s, using the last address\n", host.c_str());
+    connect(knownIp);
+  } else {
+    connectFailed("cannot resolve " + host + " (DNS " + WiFi.dnsIP().toString() + ")");
+  }
 }
 
 void begin() {
@@ -454,6 +509,8 @@ void loop() {
       client.disconnect();
     }
     lastTry = millis() - MQTT_RETRY_MS;
+    resolving = false;
+    failedConnects = 0;
     lastError = "reconnecting";
   }
   if (!settings.mqttEnabled || settings.mqttHost.isEmpty()) {
@@ -462,10 +519,12 @@ void loop() {
   }
   if (!net.connected()) {
     lastError = "no network";
+    failedConnects = 0;
+    resolving = false;
     return;
   }
   if (!client.connected()) {
-    if (millis() - lastTry >= MQTT_RETRY_MS) connect();
+    connectStep();
     return;
   }
   client.loop();

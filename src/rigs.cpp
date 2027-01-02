@@ -156,7 +156,7 @@ void RigLink::loopTcp(uint32_t now) {
     if (cfg_.host.endsWith(".local")) {
       ip = MDNS.queryHost(cfg_.host.substring(0, cfg_.host.length() - 6), 2000);
     } else if (!ip.fromString(cfg_.host)) {
-      WiFi.hostByName(cfg_.host.c_str(), ip);
+      dns_.resolve(cfg_.host, ip);
     }
     if (ip == IPAddress((uint32_t)0)) {
       setStatus("cannot resolve " + cfg_.host);

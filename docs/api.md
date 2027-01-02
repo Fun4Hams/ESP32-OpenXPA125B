@@ -119,7 +119,7 @@ sent for it. REST and MQTT clients cannot be tracked like that: whoever sends `T
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/info` | | firmware, board, network, MQTT status |
+| GET | `/api/info` | | firmware, board, network, DNS server, MQTT status |
 | GET | `/api/wstoken` | | `{"token"}` for the WebSocket login |
 | GET | `/api/amps` | | array of all amp states |
 | GET | `/api/amps/<n>` | | state of amp n |
